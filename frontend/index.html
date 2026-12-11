@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-preset="iron-blue" data-orb="rings" data-density="tactical">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N.A.N · Agente Pessoal</title>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/hud.css">
+</head>
+<body>
+  <header class="hud-topbar">
+    <div class="brand">
+      <span class="brand-orb" aria-hidden="true"></span>
+      <div>
+        <div class="brand-title" id="brand-agent-name">N.A.N</div>
+        <div class="brand-sub" id="brand-user-sub">ASSISTENTE PESSOAL · NANDO</div>
+      </div>
+    </div>
+
+    <nav class="mode-nav" aria-label="Modos do HUD">
+      <button type="button" class="mode-btn" data-mode-btn="orbital" aria-pressed="true">01 ORBITAL</button>
+      <button type="button" class="mode-btn" data-mode-btn="vision" aria-pressed="false">02 VISÃO</button>
+      <button type="button" class="mode-btn" data-mode-btn="dev" aria-pressed="false">03 DEV WAR ROOM</button>
+      <button type="button" class="mode-btn" data-mode-btn="memory" aria-pressed="false">04 MEMÓRIA</button>
+    </nav>
+
+    <div class="hud-actions">
+      <span class="engine-badge" id="engine-badge">MOTOR: INICIALIZANDO</span>
+      <button type="button" class="hud-btn vision-privacy-btn" id="btn-vision-privacy" aria-pressed="false" title="Status da privacidade visual">VISÃO: BLOQUEADA</button>
+      <button type="button" class="hud-btn" id="btn-mic" aria-pressed="false">MIC OFF</button>
+      <button type="button" class="hud-btn" id="btn-cam" aria-pressed="false">CÂMERA</button>
+      <button type="button" class="hud-btn" id="btn-screen" aria-pressed="false">TELA</button>
+      <button type="button" class="hud-btn" id="btn-api-key" aria-pressed="false" title="Configurar ou trocar GEMINI_API_KEY">API KEY: OFF</button>
+      <button type="button" class="hud-btn" id="btn-settings" command="show-modal" commandfor="settings-dialog">CONFIGURAÇÕES</button>
+    </div>
+  </header>
+
+  <main class="hud-stage" id="hud-stage" data-mode="orbital">
+    <!-- Ala Esquerda (Modo Orbital): Telemetria Real -->
+    <section class="panel pane-telemetry" aria-labelledby="tel-heading">
+      <div class="ph">
+        <h2 id="tel-heading" tabindex="-1">SISTEMAS (OBSERVED)</h2>
+        <span class="mono faint" id="tel-latency" style="font-size:10.5px">-- ms</span>
+      </div>
+      <div class="scroll-body">
+        <div class="metric"><span>CPU do Host</span><b id="tel-cpu">0%</b></div>
+        <div class="bar"><i id="tel-cpu-bar" style="width:0%"></i></div>
+
+        <div class="metric"><span>Memória RAM</span><b id="tel-ram">0%</b></div>
+        <div class="bar"><i id="tel-ram-bar" style="width:0%"></i></div>
+
+        <div class="metric"><span>Load Average (1m)</span><b id="tel-load">0.00</b></div>
+        <div class="metric"><span>Turnos na Sessão</span><b id="tel-turns">0</b></div>
+        <div class="metric"><span>Conexões Locais</span><b id="tel-conns" style="color:var(--s-ok)">0/0</b></div>
+
+        <div class="metric"><span>Sessão Live</span><b id="tel-live-state">SOB DEMANDA</b></div>
+        <div class="metric"><span>Tokens Sessão (In/Out)</span><b id="tel-tokens-session">0 / 0</b></div>
+        <div class="metric"><span>Cache / Hoje</span><b id="tel-tokens-today">0 · 0</b></div>
+        <div class="metric"><span>Solicitações Hoje</span><b id="tel-requests-today">0 req</b></div>
+
+        <div class="chips" id="tel-chips"></div>
+      </div>
+    </section>
+
+    <!-- Núcleo Vivo Permanente -->
+    <section class="panel pane-core" aria-labelledby="core-heading">
+      <div class="ph">
+        <h2 id="core-heading" tabindex="-1">NÚCLEO MULTIMODAL</h2>
+        <span class="mono faint" id="core-greeting" style="font-size:10.5px">PRONTO</span>
+      </div>
+      <div class="core-stage" id="core-stage" data-state="ocioso">
+        <div class="scan" aria-hidden="true"></div>
+
+        <div class="state-pills" aria-label="Estado do núcleo">
+          <span class="state-pill active" data-pill="ocioso" style="--c-state:var(--s-idle)"><span class="dot"></span>OCIOSO</span>
+          <span class="state-pill" data-pill="ouvindo" style="--c-state:var(--s-listen)"><span class="dot"></span>OUVINDO</span>
+          <span class="state-pill" data-pill="pensando" style="--c-state:var(--s-think)"><span class="dot"></span>PENSANDO</span>
+          <span class="state-pill" data-pill="falando" style="--c-state:var(--s-speak)"><span class="dot"></span>FALANDO</span>
+          <span class="state-pill" data-pill="alerta" style="--c-state:var(--s-alert)"><span class="dot"></span>ALERTA</span>
+        </div>
+
+        <div class="core" id="jarvis-core">
+          <div class="ring r1"></div>
+          <div class="ring r2"></div>
+          <div class="ring r3"></div>
+          <div class="ring r4"></div>
+          <div class="orbit"><i></i></div>
+          <div class="orbit o2"><i></i></div>
+          <div class="orb"></div>
+        </div>
+
+        <div class="wave" id="audio-wave" aria-hidden="true"></div>
+        <div class="core-status" id="core-status-text">EM ESPERA</div>
+
+        <div class="core-transcript" id="transcript-box" aria-live="polite">
+          <div class="tx-msg agent">Sistemas operacionais. Diga "N.A.N" ou envie um comando abaixo.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ala Direita (Modo Orbital): Atividade & Regras -->
+    <section class="panel pane-activity" aria-labelledby="act-heading">
+      <div class="ph">
+        <h2 id="act-heading" tabindex="-1">ATIVIDADE & APRENDIZADO</h2>
+        <span class="mono faint" id="rules-badge" style="font-size:10.5px">0 regras</span>
+      </div>
+      <div class="scroll-body">
+        <ul class="feed" id="activity-feed"></ul>
+      </div>
+    </section>
+
+    <!-- Workspace Modo 02: VISÃO -->
+    <section class="panel pane-vision" aria-labelledby="vision-heading">
+      <div class="ph">
+        <h2 id="vision-heading" tabindex="-1">VISÃO MULTIMODAL · DEV &amp; LAYOUT DOCTOR</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="hud-btn" id="vision-snap-btn" style="border-color:var(--accent);color:var(--text)">DIAGNOSTICAR ERROS &amp; LAYOUT</button>
+          <button type="button" class="hud-btn" id="vision-fix-btn" style="border-color:var(--s-ok);color:var(--s-ok)">CORRIGIR LAYOUT NO PROJETO</button>
+          <label class="hud-btn" style="cursor:pointer">
+            ENVIAR IMAGEM
+            <input type="file" id="vision-file-input" accept="image/*" hidden>
+          </label>
+          <button type="button" class="hud-btn" id="vision-stop-btn">PARAR / REVOGAR</button>
+        </div>
+      </div>
+      <div class="vision-deck">
+        <div class="vision-toolbar">
+          <select class="hud-select" id="vision-workspace-select" aria-label="Projeto alvo da análise visual"></select>
+          <select class="hud-select" id="vision-provider-select" aria-label="Conector IA para visão">
+            <option value="same">Provedor Oficial (Padrão)</option>
+            <option value="gemini-cli">Gemini CLI Oficial</option>
+            <option value="agy">Antigravity (agy)</option>
+            <option value="claude">Claude Code</option>
+            <option value="codex">Codex CLI</option>
+            <option value="opencode">OpenCode</option>
+          </select>
+          <input type="text" class="hud-input" id="vision-hint-input" placeholder="Descreva o erro ou problema de layout (ex: barra superior sobreposta)...">
+        </div>
+        <div class="vision-split">
+          <div class="vision-viewport">
+            <video id="vision-video" autoplay muted playsinline hidden></video>
+            <img id="vision-preview-img" alt="Quadro visual carregado" hidden>
+            <div id="vision-placeholder" class="muted" style="text-align:center;padding:24px">
+              Visão bloqueada por privacidade. Clique em <b>TELA</b> ou <b>CÂMERA</b> no topo para solicitar autorização explícita.
+            </div>
+            <div class="vision-reticle" aria-hidden="true"></div>
+          </div>
+          <div class="vision-report-box">
+            <div class="mono muted" style="font-size:10.5px;margin-bottom:6px">RELATÓRIO DE DIAGNÓSTICO VISUAL</div>
+            <pre class="term" id="vision-report">Aguardando autorização e captura para diagnosticar erros ou layout.</pre>
+          </div>
+        </div>
+        <div class="mono faint" style="font-size:11px;display:flex;justify-content:space-between">
+          <span id="vision-source-label">Nenhuma fonte de vídeo ativa</span>
+          <span id="vision-fps-label">1 FPS · JPEG ≤ 1600px (Alta Nitidez)</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Workspace Modo 03: DEV WAR ROOM -->
+    <section class="panel pane-dev" aria-labelledby="dev-heading">
+      <div class="ph">
+        <h2 id="dev-heading" tabindex="-1">DEV WAR ROOM · ORQUESTRAÇÃO POR VOZ</h2>
+        <div style="display:flex;gap:6px;align-items:center">
+          <select class="hud-select" id="dev-workspace-select" aria-label="Projeto alvo"></select>
+          <select class="hud-select" id="dev-cli-select" aria-label="Agente CLI">
+            <option value="gemini-cli">gemini-cli (Oficial)</option>
+            <option value="agy">agy (Antigravity)</option>
+            <option value="claude">claude (Claude Code)</option>
+            <option value="codex">codex (Codex)</option>
+            <option value="opencode">opencode (OpenCode)</option>
+            <option value="shell">shell</option>
+          </select>
+        </div>
+      </div>
+      <div class="dev-deck">
+        <div class="pipe" id="dev-pipeline"></div>
+
+        <form id="dev-dispatch-form" style="display:flex;gap:8px">
+          <input type="text" class="hud-input" id="dev-command-input" placeholder="Comando ou prompt para o agente (ex: pytest -q ou 'claude: revise app.py')" required>
+          <button type="submit" class="hud-btn" style="border-color:var(--accent);color:var(--text)">EXECUTAR</button>
+        </form>
+
+        <div class="dev-split">
+          <div class="kanban" id="dev-kanban">
+            <div class="col"><h5>A FAZER / GATE</h5><div id="kanban-todo"></div></div>
+            <div class="col"><h5>EXECUTANDO</h5><div id="kanban-doing"></div></div>
+            <div class="col"><h5>CONCLUÍDO / FALHA</h5><div id="kanban-done"></div></div>
+          </div>
+          <div style="display:flex;flex-direction:column;min-height:0;gap:6px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span class="mono muted" style="font-size:10.5px">TERMINAL STREAMING</span>
+              <button type="button" class="hud-btn" id="dev-clear-term" style="padding:3px 8px;font-size:10px">LIMPAR</button>
+            </div>
+            <pre class="term" id="dev-terminal">$ Aguardando despacho de tarefa...</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Workspace Modo 04: MEMÓRIA & AUTOAPRENDIZAGEM -->
+    <section class="panel pane-memory" aria-labelledby="mem-heading">
+      <div class="ph">
+        <h2 id="mem-heading" tabindex="-1">MEMÓRIA FTS5 & AUTOAPRENDIZAGEM</h2>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="hud-btn" id="btn-export-dev-memory">EXPORTAR DEV-MEMORY</button>
+        </div>
+      </div>
+      <div class="memory-deck">
+        <div style="display:flex;flex-direction:column;min-height:0;gap:8px">
+          <div style="display:flex;gap:6px">
+            <input type="search" class="hud-input" id="memory-search-input" placeholder="Buscar na memória FTS5..." aria-label="Buscar na memória">
+            <button type="button" class="hud-btn" id="btn-add-memory">+ MEMÓRIA</button>
+          </div>
+          <div class="scroll-body" id="memory-list"></div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;min-height:0;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span class="mono muted" style="font-size:11px">REGRAS APRENDIDAS (INJETADAS NO PROMPT)</span>
+            <button type="button" class="hud-btn" id="btn-add-rule">+ REGRA</button>
+          </div>
+          <div class="scroll-body" id="rules-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="hud-dock">
+    <form class="dock-form" id="command-form">
+      <input type="text" class="hud-input" id="command-input" placeholder='Fale ou digite um comando... (ex: "N.A.N, aprenda que sempre usamos pytest", "modo dev", "claude: ...")' autocomplete="off">
+      <button type="submit" class="hud-btn" style="border-color:var(--accent);color:var(--text)">ENVIAR</button>
+    </form>
+  </footer>
+
+  <!-- Modal de Configurações (Nativo <dialog>, sem role/aria-modal redundantes) -->
+  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
+    <div class="dlg-head">
+      <h1 id="settings-title">CONFIGURAÇÕES DO N.A.N</h1>
+      <button type="button" class="hud-btn" id="settings-close" autofocus>FECHAR</button>
+    </div>
+    <div class="dlg-body">
+      <div class="dlg-tabs" role="tablist" aria-label="Abas de configuração">
+        <button type="button" class="hud-btn" data-tab="appearance" aria-pressed="true">APARÊNCIA</button>
+        <button type="button" class="hud-btn" data-tab="personality" aria-pressed="false">PERSONALIDADE</button>
+        <button type="button" class="hud-btn" data-tab="voice" aria-pressed="false">VOZ & CÉREBRO</button>
+        <button type="button" class="hud-btn" data-tab="credentials" aria-pressed="false">CONECTORES & PLANOS</button>
+      </div>
+
+      <form id="settings-form">
+        <div data-tab-panel="appearance" class="field-grid">
+          <div class="field">
+            <label for="cfg-theme-preset">TEMA HUD</label>
+            <select class="hud-select" id="cfg-theme-preset">
+              <option value="iron-blue">Iron Blue (Padrão)</option>
+              <option value="arc-cyan">Arc Cyan</option>
+              <option value="mark-gold">Mark Gold</option>
+              <option value="crimson-ops">Crimson Ops</option>
+              <option value="emerald-matrix">Emerald Matrix</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-orb-geometry">GEOMETRIA DO NÚCLEO</label>
+            <select class="hud-select" id="cfg-orb-geometry">
+              <option value="rings">Anéis Orbitais</option>
+              <option value="reactor">Reator Arc</option>
+              <option value="minimal">Minimalista</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-hud-density">DENSIDADE</label>
+            <select class="hud-select" id="cfg-hud-density">
+              <option value="tactical">Tática</option>
+              <option value="compact">Compacta</option>
+              <option value="cinema">Cinema</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-reduced-motion">MOVIMENTO</label>
+            <select class="hud-select" id="cfg-reduced-motion">
+              <option value="auto">Automático (SO)</option>
+              <option value="off">Completo</option>
+              <option value="on">Reduzido</option>
+            </select>
+          </div>
+        </div>
+
+        <div data-tab-panel="personality" class="field-grid" hidden>
+          <div class="field">
+            <label for="cfg-agent-name">NOME DO AGENTE</label>
+            <input type="text" class="hud-input" id="cfg-agent-name">
+          </div>
+          <div class="field">
+            <label for="cfg-user-title">TRATAMENTO DO USUÁRIO</label>
+            <input type="text" class="hud-input" id="cfg-user-title">
+          </div>
+          <div class="field">
+            <label for="cfg-archetype">ARQUÉTIPO</label>
+            <select class="hud-select" id="cfg-archetype">
+              <option value="jarvis-classic">N.A.N Clássico (Mordomo Técnico)</option>
+              <option value="staff-pragmatic">Engenheiro Staff Pragmático</option>
+              <option value="mentor-socratic">Mentor Socrático</option>
+              <option value="tactical-concise">Tático Conciso</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-humor-level">NÍVEL DE HUMOR (0–100)</label>
+            <input type="range" id="cfg-humor-level" min="0" max="100" step="5">
+          </div>
+          <div class="field" style="grid-column:1/-1">
+            <label for="cfg-custom-directives">DIRETIVAS BASE</label>
+            <textarea class="hud-textarea" id="cfg-custom-directives" rows="3"></textarea>
+          </div>
+        </div>
+
+        <div data-tab-panel="voice" class="field-grid" hidden>
+          <div class="field">
+            <label for="cfg-voice-engine">MOTOR DE VOZ</label>
+            <select class="hud-select" id="cfg-voice-engine">
+              <option value="auto">Automático (Gemini 4 Live se houver chave)</option>
+              <option value="gemini-live">Gemini 4 Live (WebSocket)</option>
+              <option value="web-speech">Navegador (Web Speech STT/TTS)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-voice-name">VOZ GEMINI LIVE</label>
+            <select class="hud-select" id="cfg-voice-name"></select>
+          </div>
+          <div class="field">
+            <label for="cfg-thinking-level">RACIOCÍNIO LIVE</label>
+            <select class="hud-select" id="cfg-thinking-level">
+              <option value="minimal">Rápido (minimal)</option>
+              <option value="low">Equilibrado (low)</option>
+              <option value="medium">Profundo (medium)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-activation-mode">ATIVAÇÃO</label>
+            <select class="hud-select" id="cfg-activation-mode">
+              <option value="vad">Contínua (VAD)</option>
+              <option value="wake-word">Wake-Word ("N.A.N")</option>
+              <option value="ptt">Push-to-Talk (Espaço)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-speech-rate">VELOCIDADE TTS</label>
+            <input type="range" id="cfg-speech-rate" min="0.7" max="1.4" step="0.05">
+          </div>
+          <div class="field" style="justify-content:flex-end">
+            <button type="button" class="hud-btn" id="btn-test-voice">TESTAR VOZ</button>
+          </div>
+          <div class="field" style="grid-column:1/-1;gap:8px">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="cfg-economy-mode" checked>
+              MODO ECONÔMICO LIVE (COMPRESSÃO 12K/4K + AUTO-SLEEP 90S)
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="cfg-noise-gate" checked>
+              NOISE GATE RMS LOCAL (ZERAR ENVIO EM SILÊNCIO)
+            </label>
+          </div>
+        </div>
+
+        <div data-tab-panel="credentials" class="field-grid" hidden>
+          <div class="field api-key-box" style="grid-column:1/-1">
+            <label for="cfg-gemini-key">TOKEN GEMINI API (GEMINI 4 LIVE ÁUDIO · .env 0600)</label>
+            <div class="api-key-row">
+              <input type="password" class="hud-input" id="cfg-gemini-key" autocomplete="off" placeholder="Cole seu token AIza... para salvar ou trocar">
+              <button type="button" class="hud-btn" id="btn-toggle-key-visibility">MOSTRAR</button>
+            </div>
+            <div class="api-key-actions">
+              <button type="button" class="hud-btn" id="btn-save-gemini-key" style="border-color:var(--accent);color:var(--text)">SALVAR / TROCAR TOKEN</button>
+              <button type="button" class="hud-btn" id="btn-test-gemini-key">TESTAR TOKEN</button>
+              <button type="button" class="hud-btn" id="btn-remove-gemini-key" style="border-color:var(--s-alert);color:var(--s-alert)">REMOVER TOKEN</button>
+            </div>
+            <small class="mono muted" id="cfg-gemini-masked">Nenhuma chave configurada (usando planos locais)</small>
+            <small class="mono" id="cfg-gemini-feedback" style="min-height:14px"></small>
+          </div>
+          <div class="field">
+            <label for="cfg-primary-brain">CONECTOR OFICIAL PRINCIPAL</label>
+            <select class="hud-select" id="cfg-primary-brain">
+              <option value="gemini-cli">Gemini CLI Oficial (Plano Principal)</option>
+              <option value="agy">Google Antigravity (agy)</option>
+              <option value="claude">Claude Code</option>
+              <option value="codex">OpenAI Codex CLI</option>
+              <option value="opencode">OpenCode</option>
+              <option value="ollama">Ollama Local</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-dev-provider">CONECTOR PADRÃO PARA DEV/LAYOUT</label>
+            <select class="hud-select" id="cfg-dev-provider">
+              <option value="gemini-cli">Gemini CLI Oficial</option>
+              <option value="agy">Antigravity (agy)</option>
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex CLI</option>
+              <option value="opencode">OpenCode</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-opencode-model">MODELO OPENCODE</label>
+            <select class="hud-select" id="cfg-opencode-model">
+              <option value="opencode/gemini-4-carbon">opencode/gemini-4-carbon</option>
+            </select>
+          </div>
+          <div class="field" style="justify-content:center;gap:8px">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="cfg-prefer-plans" checked>
+              PRIORIZAR PLANOS DE ASSINATURA
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="cfg-auto-failover" checked>
+              AUTO-FAILOVER ENTRE PLANOS (QUOTA)
+            </label>
+          </div>
+          <div class="field" style="grid-column:1/-1">
+            <label>STATUS DOS CONECTORES DETECTADOS (OBSERVED)</label>
+            <div id="providers-list" class="providers-grid"></div>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+          <button type="submit" class="hud-btn" style="border-color:var(--accent);color:var(--text)">SALVAR & APLICAR</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Modal de Gate de Aprovação Crítica -->
+  <dialog id="approval-dialog" closedby="closerequest" aria-labelledby="approval-title">
+    <div class="dlg-head">
+      <h1 id="approval-title" style="color:var(--s-alert)">GATE DE SEGURANÇA · AÇÃO CRÍTICA</h1>
+    </div>
+    <div class="dlg-body">
+      <p id="approval-desc" style="margin:0"></p>
+      <pre class="term" id="approval-cmd"></pre>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="hud-btn" id="approval-cancel" autofocus>CANCELAR</button>
+        <button type="button" class="hud-btn" id="approval-confirm" style="border-color:var(--s-alert);color:var(--s-alert)">APROVAR EXECUÇÃO</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal de Autorização de Visão (Privacidade Estrita) -->
+  <dialog id="vision-consent-dialog" closedby="closerequest" aria-labelledby="vision-consent-title">
+    <div class="dlg-head">
+      <h1 id="vision-consent-title">AUTORIZAÇÃO DE VISÃO E PRIVACIDADE</h1>
+    </div>
+    <div class="dlg-body">
+      <p id="vision-consent-desc" style="margin:0"></p>
+      <div class="field">
+        <label for="vision-consent-scope">ESCOPO DA AUTORIZAÇÃO</label>
+        <select class="hud-select" id="vision-consent-scope">
+          <option value="snapshot">Captura sob demanda (Snapshot pontual)</option>
+          <option value="session_5m">Sessão temporária de 5 minutos (1 FPS)</option>
+        </select>
+      </div>
+      <small class="mono muted">As capturas ficam apenas localmente em data/vision_captures/ (permissão 0600) e são apagadas ao revogar.</small>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="hud-btn" id="vision-consent-deny" autofocus>NEGAR</button>
+        <button type="button" class="hud-btn" id="vision-consent-allow" style="border-color:var(--s-listen);color:var(--s-listen)">AUTORIZAR CAPTURA</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
