@@ -13,9 +13,12 @@ export class JarvisAudio {
     this.analyser = null;
     this.micStream = null;
     this.processor = null;
+    this.workletNode = null;
+    this.silentGain = null;
     this.recognition = null;
     this.micActive = false;
     this.rafId = null;
+    this.activeEngine = '';
 
     this.playCtx = null;
     this.nextPlayTime = 0;
@@ -32,6 +35,19 @@ export class JarvisAudio {
 
   updateSettings(voiceSettings) {
     this.voiceSettings = { ...this.voiceSettings, ...voiceSettings };
+  }
+
+  setActiveEngine(engineName) {
+    this.activeEngine = engineName || '';
+    if (!this.micActive) return;
+    if (this.activeEngine === 'gemini-4-live' && this.recognition) {
+      try {
+        this.recognition.stop();
+      } catch {}
+      this.recognition = null;
+    } else if (this.activeEngine !== 'gemini-4-live' && !this.recognition) {
+      this._startWebSpeechRecognition();
+    }
   }
 
   async toggleMic() {
@@ -58,30 +74,58 @@ export class JarvisAudio {
     this.analyser.fftSize = 128;
     src.connect(this.analyser);
 
-    // Captura PCM16 16kHz para Gemini Live
-    this.processor = this.audioCtx.createScriptProcessor(2048, 1, 1);
-    this.processor.onaudioprocess = (ev) => {
-      if (!this.micActive) return;
-      const input = ev.inputBuffer.getChannelData(0);
-      const pcm = this._floatToPcm16Base64(input);
-      this.onPcmChunk?.(pcm);
-    };
-    src.connect(this.processor);
-    this.processor.connect(this.audioCtx.destination);
+    // Captura PCM16 16kHz para Gemini Live via AudioWorkletNode (com fallback seguro)
+    if (this.audioCtx.audioWorklet) {
+      try {
+        await this.audioCtx.audioWorklet.addModule('/static/js/pcm-worklet.js');
+        this.workletNode = new AudioWorkletNode(this.audioCtx, 'pcm16-capture-processor');
+        this.workletNode.port.onmessage = (ev) => {
+          if (!this.micActive || !(ev.data instanceof ArrayBuffer)) return;
+          this.onPcmChunk?.(this._bytesToBase64(new Uint8Array(ev.data)));
+        };
+        src.connect(this.workletNode);
+      } catch {
+        this.workletNode = null;
+      }
+    }
+
+    if (!this.workletNode) {
+      this.processor = this.audioCtx.createScriptProcessor(2048, 1, 1);
+      this.silentGain = this.audioCtx.createGain();
+      this.silentGain.gain.value = 0;
+      this.processor.onaudioprocess = (ev) => {
+        if (!this.micActive) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        const pcm = this._floatToPcm16Base64(input);
+        this.onPcmChunk?.(pcm);
+      };
+      src.connect(this.processor);
+      this.processor.connect(this.silentGain);
+      this.silentGain.connect(this.audioCtx.destination);
+    }
 
     this.micActive = true;
     this._startMeterLoop();
-    this._startWebSpeechRecognition();
+    if (this.activeEngine !== 'gemini-4-live') {
+      this._startWebSpeechRecognition();
+    }
   }
 
   stopMic() {
     this.micActive = false;
     if (this.rafId) cancelAnimationFrame(this.rafId);
     this.rafId = null;
+    if (this.workletNode) {
+      this.workletNode.port.onmessage = null;
+      this.workletNode.disconnect();
+    }
     this.processor?.disconnect();
+    this.silentGain?.disconnect();
     this.micStream?.getTracks().forEach((t) => t.stop());
     this.audioCtx?.close();
+    this.workletNode = null;
     this.processor = null;
+    this.silentGain = null;
     this.micStream = null;
     this.audioCtx = null;
     this.analyser = null;
@@ -204,15 +248,18 @@ export class JarvisAudio {
     window.speechSynthesis.speak(utter);
   }
 
+  _bytesToBase64(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
   _floatToPcm16Base64(float32) {
     const pcm = new Int16Array(float32.length);
     for (let i = 0; i < float32.length; i++) {
       const s = Math.max(-1, Math.min(1, float32[i]));
       pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
     }
-    const bytes = new Uint8Array(pcm.buffer);
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin);
+    return this._bytesToBase64(new Uint8Array(pcm.buffer));
   }
 }

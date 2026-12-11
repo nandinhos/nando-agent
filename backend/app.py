@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import json
 from pathlib import Path
 from typing import Any
@@ -118,6 +119,12 @@ def create_app(
     app.state.engine = engine
     app.state.env_path = resolved_env_path
 
+    def _decode_base64_or_400(raw_b64: str) -> bytes:
+        try:
+            return base64.b64decode(raw_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Imagem base64 inválida.") from exc
+
     def _safe_config_response() -> dict[str, Any]:
         raw_key = load_gemini_api_key(resolved_env_path)
         return {
@@ -211,7 +218,7 @@ def create_app(
                 detail="Autorização explícita do usuário é obrigatória antes de analisar a tela.",
             )
         if payload.frame_b64:
-            raw = base64.b64decode(payload.frame_b64)
+            raw = _decode_base64_or_400(payload.frame_b64)
             consent_mgr.save_authorized_frame(raw)
         try:
             res = await diagnose_screen_frame(
@@ -233,7 +240,7 @@ def create_app(
                 detail="Autorização explícita do usuário é obrigatória antes de corrigir layout pela tela.",
             )
         if payload.frame_b64:
-            raw = base64.b64decode(payload.frame_b64)
+            raw = _decode_base64_or_400(payload.frame_b64)
             consent_mgr.save_authorized_frame(raw)
         try:
             task = await fix_layout_from_screen(

@@ -167,7 +167,11 @@ async def fix_layout_from_screen(
 
     ws = validate_workspace_path(workspace_path)
     providers_cfg = db.get_all_settings().get("providers", {})
-    chosen_provider = provider_override or providers_cfg.get("dev_provider", "gemini-cli")
+    chosen_provider = (
+        providers_cfg.get("dev_provider", "gemini-cli")
+        if not provider_override or provider_override == "same"
+        else provider_override
+    )
     if chosen_provider in {"same", "ollama", "gemini-live-api"}:
         chosen_provider = "gemini-cli"
 

@@ -245,3 +245,106 @@ async def test_plan_failover_and_fix_layout_dispatch(tmp_path: Path, monkeypatch
         assert fix_resp.status_code == 200
         assert fix_resp.json()["task"]["title"].startswith("Visual Fix")
 
+
+def test_invalid_base64_rejected_safely(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    with TestClient(app) as client:
+        client.post("/api/vision/consent", json={"source": "screen", "scope": "snapshot"})
+        bad_rest = client.post("/api/vision/diagnose", json={"frame_b64": "!!!not-base64!!!"})
+        assert bad_rest.status_code == 400
+
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_json()  # session.ready
+            ws.send_json({"type": "vision.frame", "data": "!!!not-base64!!!"})
+            denied = ws.receive_json()
+            assert denied["type"] == "vision.denied"
+            ws.send_json({"type": "telemetry.ping"})
+            pong = ws.receive_json()
+            assert pong["type"] == "telemetry.update"
+
+
+async def test_fix_layout_respects_configured_dev_provider_when_same(tmp_path: Path, monkeypatch) -> None:
+    from backend import dev_orchestrator as orch_mod
+    from backend import vision_doctor as vd_mod
+
+    monkeypatch.setattr(orch_mod, "discover_binary", lambda name: f"/usr/bin/{name}")
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    app.state.db.update_settings_section("providers", {"dev_provider": "claude"})
+
+    captured: dict[str, str] = {}
+
+    async def fake_dispatch(**kwargs):
+        captured["agent_cli"] = kwargs["agent_cli"]
+        return {"id": 99, "title": kwargs["title"], "agent_cli": kwargs["agent_cli"], "status": "queued"}
+
+    monkeypatch.setattr(app.state.orchestrator, "dispatch", fake_dispatch)
+    app.state.consent_mgr.grant(source="screen", scope="snapshot")
+    app.state.consent_mgr.save_authorized_frame(b"fake-jpg")
+
+    task = await vd_mod.fix_layout_from_screen(
+        app.state.db,
+        app.state.consent_mgr,
+        app.state.orchestrator,
+        user_hint="Ajustar grid",
+        provider_override="same",
+    )
+    assert captured["agent_cli"] == "claude"
+    assert task["agent_cli"] == "claude"
+
+
+def test_reconcile_orphaned_running_tasks_on_startup(tmp_path: Path) -> None:
+    from backend.db import JarvisDB
+
+    db_file = tmp_path / "jarvis.db"
+    db = JarvisDB(db_path=db_file)
+    orphan = db.create_dev_task(
+        title="Tarefa presa",
+        agent_cli="shell",
+        workspace_path=str(tmp_path),
+        command_preview="sleep 999",
+        status="running",
+        risk_level="low",
+    )
+
+    app = create_app(db_path=db_file, env_path=tmp_path / ".env")
+    reconciled = app.state.db.get_dev_task(orphan["id"])
+    assert reconciled is not None
+    assert reconciled["status"] == "failed"
+    assert reconciled["exit_code"] == -1
+    assert "servidor reiniciado" in reconciled["output_tail"]
+
+
+def test_delete_memory_and_rule_endpoints(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    with TestClient(app) as client:
+        mem = client.post("/api/memories", json={"content": "Memória temporária", "kind": "fact"}).json()["item"]
+        rule = client.post("/api/rules", json={"title": "Regra temp", "prevention_rule": "Evitar X"}).json()["item"]
+
+        assert client.delete(f"/api/memories/{mem['id']}").status_code == 200
+        assert client.delete(f"/api/memories/{mem['id']}").status_code == 404
+
+        assert client.delete(f"/api/rules/{rule['id']}").status_code == 200
+        assert client.delete(f"/api/rules/{rule['id']}").status_code == 404
+
+
+def test_live_config_includes_compression_resumption_and_modern_fallback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from backend.gemini_live import TEXT_FALLBACK_MODEL
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    assert TEXT_FALLBACK_MODEL == "gemini-4-hydrogen"
+
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    engine = app.state.engine
+    assert engine.active_engine == "plan:gemini-cli"
+
+    cfg = engine._build_live_config()
+    assert cfg.context_window_compression is not None
+    assert cfg.context_window_compression.trigger_tokens == 25000
+    assert cfg.context_window_compression.sliding_window.target_tokens == 8000
+    assert cfg.session_resumption is not None
+    assert cfg.system_instruction is not None
+    assert any("AUDIO" in str(m) for m in (cfg.response_modalities or []))
+

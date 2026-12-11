@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import json
 import re
 import time
 from typing import Any, Awaitable, Callable
-
-import httpx
 
 from backend.config import load_gemini_api_key
 from backend.db import JarvisDB
@@ -27,7 +26,7 @@ except Exception:  # pragma: no cover
     genai_types = None
 
 LIVE_MODEL = "gemini-4-live"
-TEXT_FALLBACK_MODEL = "gemini-2.5-flash"
+TEXT_FALLBACK_MODEL = "gemini-4-hydrogen"
 
 PRESET_VOICES = [
     {"name": "Puck", "tone": "Natural · Dinâmica", "gender": "Masculina"},
@@ -64,6 +63,7 @@ class JarvisSessionEngine:
         self._live_session: Any = None
         self._live_task: asyncio.Task[None] | None = None
         self._live_stop = asyncio.Event()
+        self._resumption_handle: str | None = None
         self._active_engine = self._resolve_engine_name()
 
     def _resolve_engine_name(self) -> str:
@@ -160,7 +160,12 @@ class JarvisSessionEngine:
             try:
                 updated = self.db.update_settings_section(section, {key: value})
                 await self.emit_event(
-                    {"type": "config.updated", "section": section, "settings": updated}
+                    {
+                        "type": "config.updated",
+                        "section": section,
+                        "settings": self.db.get_all_settings(),
+                        "active_engine": self._active_engine,
+                    }
                 )
                 if section == "personality":
                     await self.push_context_update()
@@ -272,9 +277,21 @@ class JarvisSessionEngine:
         thinking_level = voice_cfg.get("thinking_level", "minimal")
         proactive_vision = bool(pers_cfg.get("proactive_vision", True))
 
+        modalities = (
+            [genai_types.Modality.AUDIO]
+            if hasattr(genai_types, "Modality")
+            else ["AUDIO"]
+        )
+        sys_text = build_system_instruction(self.db)
+        sys_inst = (
+            genai_types.Content(parts=[genai_types.Part(text=sys_text)])
+            if hasattr(genai_types, "Content") and hasattr(genai_types, "Part")
+            else sys_text
+        )
+
         cfg_kwargs: dict[str, Any] = {
-            "response_modalities": ["AUDIO"],
-            "system_instruction": build_system_instruction(self.db),
+            "response_modalities": modalities,
+            "system_instruction": sys_inst,
             "tools": self._build_live_tools(),
             "speech_config": genai_types.SpeechConfig(
                 voice_config=genai_types.VoiceConfig(
@@ -298,6 +315,23 @@ class JarvisSessionEngine:
                 cfg_kwargs["proactivity"] = genai_types.ProactivityConfig(
                     proactive_video=True
                 )
+        if (
+            "context_window_compression" in fields
+            and hasattr(genai_types, "ContextWindowCompressionConfig")
+            and hasattr(genai_types, "SlidingWindow")
+        ):
+            cfg_kwargs["context_window_compression"] = (
+                genai_types.ContextWindowCompressionConfig(
+                    trigger_tokens=25000,
+                    sliding_window=genai_types.SlidingWindow(target_tokens=8000),
+                )
+            )
+        if "session_resumption" in fields and hasattr(
+            genai_types, "SessionResumptionConfig"
+        ):
+            cfg_kwargs["session_resumption"] = genai_types.SessionResumptionConfig(
+                handle=self._resumption_handle
+            )
 
         return genai_types.LiveConnectConfig(**cfg_kwargs)
 
@@ -328,6 +362,7 @@ class JarvisSessionEngine:
                 pass
         self._live_task = None
         self._live_session = None
+        self._resumption_handle = None
 
     async def push_context_update(self) -> None:
         """Atualiza system_instruction mid-session quando regras/personalidade mudam."""
@@ -347,18 +382,29 @@ class JarvisSessionEngine:
 
     async def _run_live_loop(self, api_key: str) -> None:
         client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
-        config = self._build_live_config()
         try:
             await self.emit_event({"type": "core.state", "state": "ocioso"})
-            async with client.aio.live.connect(model=LIVE_MODEL, config=config) as session:
-                self._live_session = session
-                await self.emit_event(
-                    {"type": "engine.changed", "active_engine": "gemini-4-live"}
-                )
-                async for message in session.receive():
-                    if self._live_stop.is_set():
-                        break
-                    await self._handle_live_message(session, message)
+            while not self._live_stop.is_set():
+                config = self._build_live_config()
+                reconnect_requested = False
+                async with client.aio.live.connect(model=LIVE_MODEL, config=config) as session:
+                    self._live_session = session
+                    await self.emit_event(
+                        {"type": "engine.changed", "active_engine": "gemini-4-live"}
+                    )
+                    while not self._live_stop.is_set():
+                        had_message = False
+                        async for message in session.receive():
+                            had_message = True
+                            if self._live_stop.is_set():
+                                break
+                            if await self._handle_live_message(session, message):
+                                reconnect_requested = True
+                                break
+                        if reconnect_requested or not had_message:
+                            break
+                if not reconnect_requested:
+                    break
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -376,7 +422,23 @@ class JarvisSessionEngine:
         finally:
             self._live_session = None
 
-    async def _handle_live_message(self, session: Any, message: Any) -> None:
+    async def _handle_live_message(self, session: Any, message: Any) -> bool:
+        resumption_update = getattr(message, "session_resumption_update", None)
+        if resumption_update:
+            new_handle = getattr(resumption_update, "new_handle", None)
+            if new_handle and getattr(resumption_update, "resumable", True):
+                self._resumption_handle = str(new_handle)
+
+        go_away = getattr(message, "go_away", None)
+        if go_away:
+            self.db.log_activity(
+                "live",
+                "think",
+                "Gemini Live solicitou reconexão preventiva (GoAway); preservando contexto.",
+            )
+            await self.emit_event({"type": "live.reconnecting", "reason": "go_away"})
+            return True
+
         content = getattr(message, "server_content", None)
         if content:
             if getattr(content, "interrupted", False):
@@ -436,13 +498,17 @@ class JarvisSessionEngine:
                     )
                 )
             await session.send_tool_response(function_responses=responses)
+        return False
 
     # ===== Entradas do Cliente =====
 
     async def handle_audio_chunk(self, b64_pcm16: str) -> None:
         if self._live_session is None:
             return
-        raw = base64.b64decode(b64_pcm16)
+        try:
+            raw = base64.b64decode(b64_pcm16, validate=True)
+        except (binascii.Error, ValueError):
+            return
         await self._live_session.send_realtime_input(
             audio=genai_types.Blob(data=raw, mime_type="audio/pcm;rate=16000")
         )
@@ -461,7 +527,16 @@ class JarvisSessionEngine:
                 }
             )
             return
-        raw = base64.b64decode(b64_jpeg)
+        try:
+            raw = base64.b64decode(b64_jpeg, validate=True)
+        except (binascii.Error, ValueError):
+            await self.emit_event(
+                {
+                    "type": "vision.denied",
+                    "reason": "Quadro de imagem base64 inválido.",
+                }
+            )
+            return
         self.consent_mgr.save_authorized_frame(raw)
         self.latest_frame_bytes = raw
         self.latest_frame_ts = time.monotonic()
@@ -725,33 +800,3 @@ class JarvisSessionEngine:
             return (resp.text or "").strip() or "Processado sem conteúdo textual."
         except Exception as exc:
             return f"Erro ao consultar Gemini ({exc})."
-
-    async def _run_ollama_fallback(self, text: str) -> str | None:
-        try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                tags_resp = await client.get("http://127.0.0.1:11434/api/tags")
-                if tags_resp.status_code != 200:
-                    return None
-                models = tags_resp.json().get("models", [])
-                if not models:
-                    return None
-                model_name = models[0]["name"]
-                payload: dict[str, Any] = {
-                    "model": model_name,
-                    "stream": False,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": build_system_instruction(self.db, query_hint=text),
-                        },
-                        {"role": "user", "content": text},
-                    ],
-                }
-                chat_resp = await client.post(
-                    "http://127.0.0.1:11434/api/chat", json=payload
-                )
-                if chat_resp.status_code != 200:
-                    return None
-                return chat_resp.json().get("message", {}).get("content")
-        except Exception:
-            return None

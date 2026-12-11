@@ -461,6 +461,13 @@ class JarvisDB:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def list_unfinished_dev_tasks(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM dev_tasks WHERE status IN ('running', 'queued') ORDER BY id ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     # ===== Activity Feed =====
 
     def log_activity(

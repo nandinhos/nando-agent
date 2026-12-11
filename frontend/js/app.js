@@ -194,6 +194,9 @@ function applySettingsToDom(cfg) {
   document.getElementById('engine-badge').textContent = `PLANO: ${activePlan}`;
 
   audio.updateSettings(voice);
+  if (cfg.active_engine) {
+    audio.setActiveEngine(cfg.active_engine);
+  }
 
   // Popular campos do modal
   document.getElementById('cfg-theme-preset').value = appearance.theme_preset;
@@ -254,34 +257,48 @@ function renderTelemetry(t) {
   document.getElementById('tel-latency').textContent = t.last_latency_ms != null ? `${t.last_latency_ms} ms` : '-- ms';
 
   const chips = document.getElementById('tel-chips');
-  chips.innerHTML = '';
+  chips.replaceChildren();
   Object.entries(t.connections || {}).forEach(([name, on]) => {
     const span = document.createElement('span');
     span.className = `chip ${on ? 'on' : 'off'}`;
-    span.innerHTML = `<span class="dot"></span>${name}`;
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    span.append(dot, document.createTextNode(name));
     chips.appendChild(span);
   });
 }
 
 function renderActivity(items) {
   const feed = document.getElementById('activity-feed');
-  feed.innerHTML = '';
+  feed.replaceChildren();
   (items || []).forEach((it) => {
     const li = document.createElement('li');
-    const time = (it.created_at || '').slice(11, 16) || '--:--';
-    const color = it.severity === 'alert' ? 'var(--s-alert)' : it.severity === 'think' ? 'var(--s-think)' : 'var(--s-ok)';
-    li.innerHTML = `<time>${time}</time><span><span class="dot" style="color:${color}"></span> ${it.message}</span>`;
+    const timeEl = document.createElement('time');
+    timeEl.textContent = (it.created_at || '').slice(11, 16) || '--:--';
+    const msgWrap = document.createElement('span');
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.color = it.severity === 'alert' ? 'var(--s-alert)' : it.severity === 'think' ? 'var(--s-think)' : 'var(--s-ok)';
+    msgWrap.append(dot, document.createTextNode(` ${it.message || ''}`));
+    li.append(timeEl, msgWrap);
     feed.appendChild(li);
   });
 }
 
 function renderPipeline(stages) {
   const pipe = document.getElementById('dev-pipeline');
-  pipe.innerHTML = '';
+  pipe.replaceChildren();
   (stages || []).forEach((st) => {
     const div = document.createElement('div');
     div.className = `stage ${st.status}`;
-    div.innerHTML = `<div class="n">${st.num}</div><h4>${st.name}</h4><p>${st.desc}</p>`;
+    const numEl = document.createElement('div');
+    numEl.className = 'n';
+    numEl.textContent = st.num;
+    const h4 = document.createElement('h4');
+    h4.textContent = st.name;
+    const p = document.createElement('p');
+    p.textContent = st.desc;
+    div.append(numEl, h4, p);
     pipe.appendChild(div);
   });
 }
@@ -290,23 +307,56 @@ function renderKanban(tasks) {
   const todo = document.getElementById('kanban-todo');
   const doing = document.getElementById('kanban-doing');
   const done = document.getElementById('kanban-done');
-  todo.innerHTML = '';
-  doing.innerHTML = '';
-  done.innerHTML = '';
+  todo.replaceChildren();
+  doing.replaceChildren();
+  done.replaceChildren();
 
   (tasks || []).forEach((t) => {
     const card = document.createElement('div');
     card.className = 'card';
-    card.innerHTML = `<div>#${t.id} ${t.title}</div><small>${t.agent_cli} · ${t.status}</small>`;
+    card.style.cursor = 'pointer';
+    card.title = 'Clique para ver a saída no terminal';
+
+    const titleEl = document.createElement('div');
+    titleEl.textContent = `#${t.id} ${t.title}`;
+    const metaEl = document.createElement('small');
+    metaEl.textContent = `${t.agent_cli} · ${t.status}`;
+    card.append(titleEl, metaEl);
+
+    card.addEventListener('click', () => {
+      const term = document.getElementById('dev-terminal');
+      term.textContent = t.output_tail || `$ Tarefa #${t.id} (${t.status}) sem saída registrada.`;
+      term.scrollTop = term.scrollHeight;
+    });
+
     if (t.status === 'pending_approval') {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'hud-btn';
       btn.style.marginTop = '6px';
       btn.textContent = 'REVISAR GATE';
-      btn.addEventListener('click', () => openApprovalDialog(t));
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        openApprovalDialog(t);
+      });
       card.appendChild(btn);
+    } else if (t.status === 'running' || t.status === 'queued') {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'hud-btn';
+      cancelBtn.style.marginTop = '6px';
+      cancelBtn.style.borderColor = 'var(--s-alert)';
+      cancelBtn.style.color = 'var(--s-alert)';
+      cancelBtn.textContent = 'CANCELAR';
+      cancelBtn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        cancelBtn.disabled = true;
+        await fetch(`/api/dev/tasks/${t.id}/cancel`, { method: 'POST' });
+        loadDevData();
+      });
+      card.appendChild(cancelBtn);
     }
+
     if (t.status === 'running') doing.appendChild(card);
     else if (t.status === 'done' || t.status === 'failed' || t.status === 'cancelled') done.appendChild(card);
     else todo.appendChild(card);
@@ -369,30 +419,46 @@ async function loadProvidersPanel(includeModels = false) {
 
     const card = document.createElement('div');
     card.className = 'provider-card';
-    const statusColor = p.available ? 'var(--s-ok)' : 'var(--s-alert)';
-    card.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-        <b>${p.label}</b>
-        <span class="mono" style="font-size:10px;color:${statusColor}">${p.available ? 'ONLINE' : 'AUSENTE'}</span>
-      </div>
-      <div class="mono faint" style="font-size:10px">${p.plan_badge} · Auth: ${p.auth_detected ? 'OK' : 'Pendente'}</div>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-        <span class="mono muted" style="font-size:10px" data-test-out="${p.id}"></span>
-        <button type="button" class="hud-btn" data-test-provider="${p.id}" style="padding:3px 8px;font-size:10px">TESTAR</button>
-      </div>
-    `;
-    card.querySelector('[data-test-provider]').addEventListener('click', async (ev) => {
-      const outEl = card.querySelector(`[data-test-out="${p.id}"]`);
+
+    const headRow = document.createElement('div');
+    headRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px';
+    const labelEl = document.createElement('b');
+    labelEl.textContent = p.label;
+    const statusEl = document.createElement('span');
+    statusEl.className = 'mono';
+    statusEl.style.fontSize = '10px';
+    statusEl.style.color = p.available ? 'var(--s-ok)' : 'var(--s-alert)';
+    statusEl.textContent = p.available ? 'ONLINE' : 'AUSENTE';
+    headRow.append(labelEl, statusEl);
+
+    const badgeRow = document.createElement('div');
+    badgeRow.className = 'mono faint';
+    badgeRow.style.fontSize = '10px';
+    badgeRow.textContent = `${p.plan_badge} · Auth: ${p.auth_detected ? 'OK' : 'Pendente'}`;
+
+    const actionRow = document.createElement('div');
+    actionRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px';
+    const outEl = document.createElement('span');
+    outEl.className = 'mono muted';
+    outEl.style.fontSize = '10px';
+    const testBtn = document.createElement('button');
+    testBtn.type = 'button';
+    testBtn.className = 'hud-btn';
+    testBtn.style.cssText = 'padding:3px 8px;font-size:10px';
+    testBtn.textContent = 'TESTAR';
+    testBtn.addEventListener('click', async () => {
       outEl.textContent = 'Testando...';
-      ev.currentTarget.disabled = true;
+      testBtn.disabled = true;
       try {
         const tRes = await fetch(`/api/providers/${p.id}/test`, { method: 'POST' });
         const tData = await tRes.json();
         outEl.textContent = tData.ok ? `OK (${tData.latency_ms || 0}ms)` : `Falha: ${(tData.error || tData.text || '').slice(0, 40)}`;
       } finally {
-        ev.currentTarget.disabled = false;
+        testBtn.disabled = false;
       }
     });
+    actionRow.append(outEl, testBtn);
+    card.append(headRow, badgeRow, actionRow);
     list.appendChild(card);
   });
 }
@@ -406,30 +472,58 @@ async function loadMemoryData(query = '') {
   const rulesData = await rulesRes.json();
 
   const memList = document.getElementById('memory-list');
-  memList.innerHTML = '';
+  memList.replaceChildren();
   (memData.items || []).forEach((m) => {
     const div = document.createElement('div');
     div.className = 'mem-item';
-    div.innerHTML = `<div class="mono faint" style="font-size:10px">${m.kind.toUpperCase()} · IMP ${m.importance}/5</div><div>${m.content}</div>`;
+
+    const header = document.createElement('div');
+    header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px';
+    const meta = document.createElement('span');
+    meta.className = 'mono faint';
+    meta.style.fontSize = '10px';
+    meta.textContent = `${String(m.kind || 'fact').toUpperCase()} · IMP ${m.importance}/5`;
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'hud-btn';
+    delBtn.style.cssText = 'padding:2px 8px;font-size:10px;border-color:var(--s-alert);color:var(--s-alert)';
+    delBtn.textContent = 'EXCLUIR';
+    delBtn.addEventListener('click', async () => {
+      await fetch(`/api/memories/${m.id}`, { method: 'DELETE' });
+      loadMemoryData(document.getElementById('memory-search-input').value);
+    });
+    header.append(meta, delBtn);
+
+    const body = document.createElement('div');
+    body.textContent = m.content;
+    div.append(header, body);
     memList.appendChild(div);
   });
 
   const rulesList = document.getElementById('rules-list');
-  rulesList.innerHTML = '';
+  rulesList.replaceChildren();
   const activeCount = (rulesData.items || []).filter((r) => r.active).length;
   document.getElementById('rules-badge').textContent = `${activeCount} regras`;
 
   (rulesData.items || []).forEach((r) => {
     const div = document.createElement('div');
     div.className = 'rule-item';
-    div.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <b>${r.title}</b>
-        <button type="button" class="hud-btn" data-toggle-rule="${r.id}" aria-pressed="${Boolean(r.active)}">${r.active ? 'ATIVA' : 'PAUSADA'}</button>
-      </div>
-      <div class="muted" style="font-size:12px;margin-top:4px">${r.prevention_rule}</div>
-    `;
-    div.querySelector('[data-toggle-rule]').addEventListener('click', async () => {
+
+    const topRow = document.createElement('div');
+    topRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px';
+    const titleEl = document.createElement('b');
+    titleEl.textContent = r.title;
+
+    const btnGroup = document.createElement('div');
+    btnGroup.style.cssText = 'display:flex;gap:6px;flex:none';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'hud-btn';
+    toggleBtn.setAttribute('aria-pressed', String(Boolean(r.active)));
+    toggleBtn.textContent = r.active ? 'ATIVA' : 'PAUSADA';
+    toggleBtn.addEventListener('click', async () => {
       await fetch(`/api/rules/${r.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -437,6 +531,26 @@ async function loadMemoryData(query = '') {
       });
       loadMemoryData(document.getElementById('memory-search-input').value);
     });
+
+    const delRuleBtn = document.createElement('button');
+    delRuleBtn.type = 'button';
+    delRuleBtn.className = 'hud-btn';
+    delRuleBtn.style.cssText = 'padding:4px 8px;font-size:10px;border-color:var(--s-alert);color:var(--s-alert)';
+    delRuleBtn.textContent = 'EXCLUIR';
+    delRuleBtn.addEventListener('click', async () => {
+      await fetch(`/api/rules/${r.id}`, { method: 'DELETE' });
+      loadMemoryData(document.getElementById('memory-search-input').value);
+    });
+
+    btnGroup.append(toggleBtn, delRuleBtn);
+    topRow.append(titleEl, btnGroup);
+
+    const descEl = document.createElement('div');
+    descEl.className = 'muted';
+    descEl.style.cssText = 'font-size:12px;margin-top:4px';
+    descEl.textContent = r.prevention_rule;
+
+    div.append(topRow, descEl);
     rulesList.appendChild(div);
   });
 }
@@ -460,6 +574,18 @@ function connectWs() {
       case 'config.synced':
         applySettingsToDom(msg);
         break;
+      case 'config.updated':
+        if (msg.settings?.appearance) {
+          applySettingsToDom(msg);
+        } else if (msg.section && msg.settings && currentSettings) {
+          applySettingsToDom({
+            settings: { ...currentSettings, [msg.section]: msg.settings },
+            has_gemini_key: document.getElementById('cfg-gemini-masked').textContent.startsWith('Chave ativa:'),
+            gemini_key_masked: document.getElementById('cfg-gemini-masked').textContent.replace('Chave ativa: ', ''),
+            active_engine: msg.active_engine,
+          });
+        }
+        break;
       case 'vision.status':
         updateVisionStatusUi(msg.status);
         break;
@@ -470,6 +596,7 @@ function connectWs() {
         appendTranscript('agent', msg.reason || 'Acesso visual bloqueado por privacidade.');
         break;
       case 'engine.changed':
+        audio.setActiveEngine(msg.active_engine || '');
         document.getElementById('engine-badge').textContent = `MOTOR: ${(msg.active_engine || '').toUpperCase()}`;
         break;
       case 'core.state':
@@ -546,6 +673,51 @@ document.getElementById('btn-mic').addEventListener('click', async (e) => {
     appendTranscript('agent', `Erro no microfone: ${err.message}`);
   }
 });
+
+// Push-to-Talk (Espaço) quando activation_mode === 'ptt'
+let pttHolding = false;
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || el.isContentEditable;
+}
+
+window.addEventListener('keydown', async (e) => {
+  if (e.code !== 'Space' || e.repeat || pttHolding) return;
+  if (currentSettings?.voice?.activation_mode !== 'ptt') return;
+  if (isTypingTarget(document.activeElement) || document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  pttHolding = true;
+  if (!audio.micActive) {
+    try {
+      await audio.startMic();
+      const btn = document.getElementById('btn-mic');
+      btn.setAttribute('aria-pressed', 'true');
+      btn.textContent = 'MIC ON (PTT)';
+      setCoreState('ouvindo');
+    } catch (err) {
+      pttHolding = false;
+      appendTranscript('agent', `Erro no microfone: ${err.message}`);
+    }
+  }
+});
+
+function releasePtt() {
+  if (!pttHolding) return;
+  pttHolding = false;
+  if (audio.micActive) {
+    audio.stopMic();
+    const btn = document.getElementById('btn-mic');
+    btn.setAttribute('aria-pressed', 'false');
+    btn.textContent = 'MIC OFF';
+    setCoreState('ocioso');
+  }
+}
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') releasePtt();
+});
+window.addEventListener('blur', releasePtt);
 
 // ===== Fluxo de Consentimento de Visão & Dev Doctor =====
 const visionConsentDialog = document.getElementById('vision-consent-dialog');

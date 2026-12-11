@@ -5,15 +5,15 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import shutil
 import signal
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from backend.config import BASE_DIR, WORKSPACES_ROOT
 from backend.db import JarvisDB
 from backend.providers import build_provider_argv_and_env, discover_binary
 
-ALLOWED_WORKSPACES_ROOT = Path("/home/nandodev/projects").resolve()
+ALLOWED_WORKSPACES_ROOT = WORKSPACES_ROOT
 
 CRITICAL_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\brm\s+-[a-z]*r[a-z]*f\b", re.IGNORECASE),
@@ -27,22 +27,6 @@ CRITICAL_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\bDELETE\s+FROM\b", re.IGNORECASE),
     re.compile(r"\bsudo\b|--force\b|\s-f\b", re.IGNORECASE),
 ]
-
-MEDIUM_KEYWORDS = (
-    "criar",
-    "implementar",
-    "editar",
-    "refatorar",
-    "corrigir",
-    "alterar",
-    "escrever",
-    "fix",
-    "feat",
-    "refactor",
-    "migrate",
-    "install",
-)
-
 
 def list_workspaces(root: Path = ALLOWED_WORKSPACES_ROOT) -> list[dict[str, Any]]:
     """Lista projetos de 1º nível no diretório de workspaces."""
@@ -73,7 +57,7 @@ def list_workspaces(root: Path = ALLOWED_WORKSPACES_ROOT) -> list[dict[str, Any]
 
 def validate_workspace_path(workspace_path: str | None) -> Path:
     """Garante que o workspace alvo existe e está dentro do diretório permitido."""
-    default_ws = Path("/home/nandodev/projects/nando-agent").resolve()
+    default_ws = BASE_DIR
     if not workspace_path:
         return default_ws
     target = Path(workspace_path).resolve()
@@ -91,9 +75,6 @@ def classify_risk(agent_cli: str, command_or_prompt: str) -> str:
         if pat.search(text):
             return "critical"
     if agent_cli in {"gemini-cli", "agy", "claude", "codex", "opencode"}:
-        lowered = text.lower()
-        if any(word in lowered for word in MEDIUM_KEYWORDS):
-            return "medium"
         return "medium"
     return "low"
 
@@ -130,6 +111,28 @@ class DevOrchestrator:
         self.emit_event = emit_event
         self._processes: dict[int, asyncio.subprocess.Process] = {}
         self._tasks: dict[int, asyncio.Task[None]] = {}
+        self.reconcile_orphaned_tasks()
+
+    def reconcile_orphaned_tasks(self) -> int:
+        """Marca tarefas que ficaram em running/queued após reinício do servidor como failed."""
+        orphans = self.db.list_unfinished_dev_tasks()
+        for task in orphans:
+            tail = (task.get("output_tail") or "") + "\n[Interrompida: servidor reiniciado antes da conclusão]"
+            self.db.update_dev_task(
+                task["id"],
+                status="failed",
+                stage=4,
+                exit_code=-1,
+                output_tail=tail,
+                finished=True,
+            )
+        if orphans:
+            self.db.log_activity(
+                "dev",
+                "alert",
+                f"{len(orphans)} tarefa(s) interrompida(s) marcada(s) como falha após reinício.",
+            )
+        return len(orphans)
 
     async def _emit(self, payload: dict[str, Any]) -> None:
         if self.emit_event is not None:

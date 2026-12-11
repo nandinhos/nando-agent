@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from backend.config import load_gemini_api_key
+from backend.config import BASE_DIR, load_gemini_api_key
 from backend.db import JarvisDB
 
 ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
@@ -92,7 +92,7 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "bin": "gemini",
         "plan_badge": "Plano Oficial Principal",
         "supports_vision": True,
-        "default_models": ["", "gemini-2.5-pro", "gemini-2.5-flash"],
+        "default_models": ["", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"],
     },
     {
         "id": "agy",
@@ -100,7 +100,12 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "bin": "agy",
         "plan_badge": "Plano Assinatura Local",
         "supports_vision": True,
-        "default_models": [""],
+        "default_models": [
+            "",
+            "gemini-4-neon-high",
+            "gemini-4-carbon-high",
+            "gemini-4-hydrogen-high",
+        ],
     },
     {
         "id": "claude",
@@ -144,7 +149,12 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "bin": "ollama",
         "plan_badge": "Local Offline",
         "supports_vision": True,
-        "default_models": [""],
+        "default_models": [
+            "",
+            "gemini-4-neon-high",
+            "gemini-4-carbon-high",
+            "gemini-4-hydrogen-high",
+        ],
     },
 ]
 
@@ -238,7 +248,7 @@ def build_provider_argv_and_env(
 ) -> tuple[list[str], dict[str, str]]:
     """Constrói argv não-interativo e env com PATH isolado para o conector."""
     pid = provider_id.lower().strip()
-    ws = workspace_path or Path("/home/nandodev/projects/nando-agent").resolve()
+    ws = workspace_path or BASE_DIR
     env = os.environ.copy()
 
     full_prompt = prompt
@@ -415,7 +425,7 @@ async def run_provider_prompt(
     except Exception as exc:
         return {"ok": False, "error": str(exc), "quota_error": False}
 
-    ws = workspace_path or Path("/home/nandodev/projects/nando-agent").resolve()
+    ws = workspace_path or BASE_DIR
     proc: asyncio.subprocess.Process | None = None
     try:
         proc = await asyncio.create_subprocess_exec(

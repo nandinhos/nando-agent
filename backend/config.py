@@ -11,6 +11,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 DEFAULT_DB_PATH = DATA_DIR / "jarvis.db"
 DEFAULT_ENV_PATH = BASE_DIR / ".env"
+WORKSPACES_ROOT = Path(
+    os.environ.get("JARVIS_WORKSPACES_ROOT", str(BASE_DIR.parent))
+).resolve()
 
 DEFAULT_SETTINGS: dict[str, dict[str, Any]] = {
     "appearance": {
