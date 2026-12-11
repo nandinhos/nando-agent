@@ -188,10 +188,13 @@ function applySettingsToDom(cfg) {
   root.dataset.density = appearance.hud_density || 'tactical';
   root.dataset.motion = appearance.reduced_motion === 'on' ? 'reduced' : 'normal';
 
-  document.getElementById('brand-agent-name').textContent = personality.agent_name || 'J.A.R.V.I.S';
+  const agentName = personality.agent_name || 'N.A.N';
+  document.title = `${agentName} · Agente Pessoal`;
+  document.getElementById('brand-agent-name').textContent = agentName;
   document.getElementById('brand-user-sub').textContent = `ASSISTENTE PESSOAL · ${(personality.user_title || 'NANDO').toUpperCase()}`;
   const activePlan = (providers?.primary_brain || 'gemini-cli').toUpperCase();
-  document.getElementById('engine-badge').textContent = `PLANO: ${activePlan}`;
+  document.getElementById('engine-badge').textContent =
+    cfg.active_engine === 'gemini-4-live' ? 'MOTOR: GEMINI-4-LIVE' : `PLANO: ${activePlan}`;
 
   audio.updateSettings(voice);
   if (cfg.active_engine) {
@@ -219,6 +222,16 @@ function applySettingsToDom(cfg) {
   document.getElementById('cfg-gemini-masked').textContent = cfg.has_gemini_key
     ? `Chave ativa: ${cfg.gemini_key_masked}`
     : 'Nenhuma chave configurada (usando planos locais)';
+
+  const apiKeyBtn = document.getElementById('btn-api-key');
+  if (apiKeyBtn) {
+    apiKeyBtn.setAttribute('aria-pressed', String(Boolean(cfg.has_gemini_key)));
+    apiKeyBtn.textContent = cfg.has_gemini_key ? 'API KEY: ATIVA' : 'API KEY: OFF';
+  }
+  const removeKeyBtn = document.getElementById('btn-remove-gemini-key');
+  if (removeKeyBtn) {
+    removeKeyBtn.disabled = !cfg.has_gemini_key;
+  }
 
   if (providers) {
     document.getElementById('cfg-primary-brain').value = providers.primary_brain || 'gemini-cli';
@@ -727,7 +740,7 @@ function requestVisionConsent(source = 'screen', reason = '', file = null) {
   pendingUploadFile = file;
   const label = source === 'camera' ? 'Webcam Pessoal' : source === 'upload' ? 'Envio de Imagem' : 'Captura de Tela (Diagnóstico Dev/Layout)';
   document.getElementById('vision-consent-desc').textContent =
-    reason || `O J.A.R.V.I.S solicita sua autorização explícita para acessar: ${label}.`;
+    reason || `O ${currentSettings?.personality?.agent_name || 'N.A.N'} solicita sua autorização explícita para acessar: ${label}.`;
   if (!visionConsentDialog.open) visionConsentDialog.showModal();
 }
 
@@ -917,7 +930,7 @@ document.getElementById('btn-add-memory').addEventListener('click', async () => 
 });
 
 document.getElementById('btn-add-rule').addEventListener('click', async () => {
-  const prevention_rule = prompt('Digite a regra permanente para o J.A.R.V.I.S:');
+  const prevention_rule = prompt(`Digite a regra permanente para o ${currentSettings?.personality?.agent_name || 'N.A.N'}:`);
   if (!prevention_rule) return;
   await fetch('/api/rules', {
     method: 'POST',
@@ -938,17 +951,34 @@ document.getElementById('btn-export-dev-memory').addEventListener('click', async
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'jarvis-dev-memory-export.json';
+  a.download = 'nan-dev-memory-export.json';
   a.click();
   URL.revokeObjectURL(url);
 });
 
-// Modal de Configurações (Tabs + Salvar + Fallback de light dismiss)
+// Modal de Configurações (Tabs + Salvar + Gestão de Token API + Fallback de light dismiss)
 const settingsDialog = document.getElementById('settings-dialog');
-document.getElementById('btn-settings').addEventListener('click', () => {
+
+function selectSettingsTab(name) {
+  document.querySelectorAll('[data-tab]').forEach((t) => {
+    t.setAttribute('aria-pressed', String(t.dataset.tab === name));
+  });
+  document.querySelectorAll('[data-tab-panel]').forEach((p) => {
+    p.hidden = p.dataset.tabPanel !== name;
+  });
+}
+
+function openSettingsOnTab(tabName = 'appearance', focusId = null) {
   loadProvidersPanel(true);
+  selectSettingsTab(tabName);
   if (!settingsDialog.open) settingsDialog.showModal();
-});
+  if (focusId) {
+    window.setTimeout(() => document.getElementById(focusId)?.focus(), 40);
+  }
+}
+
+document.getElementById('btn-settings').addEventListener('click', () => openSettingsOnTab('appearance'));
+document.getElementById('btn-api-key').addEventListener('click', () => openSettingsOnTab('credentials', 'cfg-gemini-key'));
 document.getElementById('settings-close').addEventListener('click', () => closeDialogSmooth(settingsDialog));
 settingsDialog.addEventListener('cancel', (e) => {
   e.preventDefault();
@@ -966,20 +996,103 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
 }
 
 document.querySelectorAll('[data-tab]').forEach((tab) => {
-  tab.addEventListener('click', () => {
-    const name = tab.dataset.tab;
-    document.querySelectorAll('[data-tab]').forEach((t) => t.setAttribute('aria-pressed', String(t === tab)));
-    document.querySelectorAll('[data-tab-panel]').forEach((p) => {
-      p.hidden = p.dataset.tabPanel !== name;
+  tab.addEventListener('click', () => selectSettingsTab(tab.dataset.tab));
+});
+
+const keyInputEl = document.getElementById('cfg-gemini-key');
+const keyFeedbackEl = document.getElementById('cfg-gemini-feedback');
+
+function setKeyFeedback(msg, tone = 'muted') {
+  keyFeedbackEl.textContent = msg;
+  keyFeedbackEl.style.color =
+    tone === 'ok' ? 'var(--s-ok)' : tone === 'alert' ? 'var(--s-alert)' : 'var(--muted)';
+}
+
+document.getElementById('btn-toggle-key-visibility').addEventListener('click', (ev) => {
+  const show = keyInputEl.type === 'password';
+  keyInputEl.type = show ? 'text' : 'password';
+  ev.currentTarget.textContent = show ? 'OCULTAR' : 'MOSTRAR';
+});
+
+document.getElementById('btn-save-gemini-key').addEventListener('click', async (ev) => {
+  const keyVal = keyInputEl.value.trim();
+  if (!keyVal) {
+    setKeyFeedback('Cole um token AIza... antes de salvar.', 'alert');
+    keyInputEl.focus();
+    return;
+  }
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  setKeyFeedback('Salvando token em .env (0600) e atualizando motor...');
+  try {
+    const res = await fetch('/api/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gemini_api_key: keyVal }),
     });
-  });
+    const updated = await res.json();
+    applySettingsToDom(updated);
+    keyInputEl.value = '';
+    keyInputEl.type = 'password';
+    document.getElementById('btn-toggle-key-visibility').textContent = 'MOSTRAR';
+    loadProvidersPanel(false);
+    setKeyFeedback(
+      `Token salvo com segurança. Motor ativo: ${updated.active_engine}.`,
+      'ok',
+    );
+  } catch (err) {
+    setKeyFeedback(`Erro ao salvar token: ${err.message}`, 'alert');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('btn-test-gemini-key').addEventListener('click', async (ev) => {
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  setKeyFeedback('Testando conexão com Gemini Live API...');
+  try {
+    const res = await fetch('/api/providers/gemini-live-api/test', { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      setKeyFeedback(`${data.text} (${data.latency_ms || 0}ms)`, 'ok');
+    } else {
+      setKeyFeedback(`Falha: ${data.error || data.text || 'Chave inválida ou ausente.'}`, 'alert');
+    }
+  } catch (err) {
+    setKeyFeedback(`Erro de rede ao testar: ${err.message}`, 'alert');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('btn-remove-gemini-key').addEventListener('click', async (ev) => {
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  setKeyFeedback('Removendo token do .env...');
+  try {
+    const res = await fetch('/api/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gemini_api_key: '' }),
+    });
+    const updated = await res.json();
+    applySettingsToDom(updated);
+    keyInputEl.value = '';
+    loadProvidersPanel(false);
+    setKeyFeedback(`Token removido. Motor ativo: ${updated.active_engine}.`, 'muted');
+  } catch (err) {
+    setKeyFeedback(`Erro ao remover token: ${err.message}`, 'alert');
+  }
 });
 
 document.getElementById('btn-test-voice').addEventListener('click', () => {
   audio.updateSettings({
     speech_rate: Number(document.getElementById('cfg-speech-rate').value || 1.05),
   });
-  audio.speakLocal('Sistemas de voz do Jarvis calibrados e prontos, Nando.');
+  const agentName = currentSettings?.personality?.agent_name || 'N.A.N';
+  const userTitle = currentSettings?.personality?.user_title || 'Nando';
+  audio.speakLocal(`Sistemas de voz do ${agentName} calibrados e prontos, ${userTitle}.`);
 });
 
 document.getElementById('settings-form').addEventListener('submit', async (e) => {
@@ -993,7 +1106,7 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
       reduced_motion: document.getElementById('cfg-reduced-motion').value,
     },
     personality: {
-      agent_name: document.getElementById('cfg-agent-name').value.trim() || 'J.A.R.V.I.S',
+      agent_name: document.getElementById('cfg-agent-name').value.trim() || 'N.A.N',
       user_title: document.getElementById('cfg-user-title').value.trim() || 'Nando',
       archetype: document.getElementById('cfg-archetype').value,
       humor_level: Number(document.getElementById('cfg-humor-level').value),
@@ -1072,6 +1185,7 @@ window.jarvis = {
   speak: (text) => audio.speakLocal(text),
   captureSnapshot: () => vision.captureFrame(),
 };
+window.nan = window.jarvis;
 
 connectWs();
 window.setInterval(() => sendWs({ type: 'telemetry.ping' }), 5000);

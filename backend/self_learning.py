@@ -29,21 +29,21 @@ ARCHETYPE_PROMPTS: dict[str, str] = {
 RULE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
-            r"(?:jarvis,?\s*)?(?:aprenda|aprende|anote como regra|regra)\s*(?:que|:)?\s*(.+)",
+            r"(?:(?:n\.?a\.?n\.?|jarvis),?\s*)?(?:aprenda|aprende|anote como regra|regra)\s*(?:que|:)?\s*(.+)",
             re.IGNORECASE,
         ),
         "lesson",
     ),
     (
         re.compile(
-            r"(?:jarvis,?\s*)?(?:sempre|nunca)\s+(.+)",
+            r"(?:(?:n\.?a\.?n\.?|jarvis),?\s*)?(?:sempre|nunca)\s+(.+)",
             re.IGNORECASE,
         ),
         "best_practice",
     ),
     (
         re.compile(
-            r"(?:jarvis,?\s*)?(?:não faça mais|pare de|corrija:|prefiro que você)\s*(.+)",
+            r"(?:(?:n\.?a\.?n\.?|jarvis),?\s*)?(?:não faça mais|pare de|corrija:|prefiro que você)\s*(.+)",
             re.IGNORECASE,
         ),
         "lesson",
@@ -53,14 +53,14 @@ RULE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 MEMORY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
-            r"(?:jarvis,?\s*)?(?:lembre-se|lembre|guarde na memória|memória:|memorize)\s*(?:que|:)?\s*(.+)",
+            r"(?:(?:n\.?a\.?n\.?|jarvis),?\s*)?(?:lembre-se|lembre|guarde na memória|memória:|memorize)\s*(?:que|:)?\s*(.+)",
             re.IGNORECASE,
         ),
         "fact",
     ),
     (
         re.compile(
-            r"(?:jarvis,?\s*)?(?:meu projeto principal é|eu trabalho com|minha preferência é)\s*(.+)",
+            r"(?:(?:n\.?a\.?n\.?|jarvis),?\s*)?(?:meu projeto principal é|eu trabalho com|minha preferência é)\s*(.+)",
             re.IGNORECASE,
         ),
         "preference",
@@ -73,7 +73,7 @@ def build_system_instruction(db: JarvisDB, query_hint: str = "") -> str:
     settings = db.get_all_settings()
     p = settings["personality"]
 
-    agent_name = p.get("agent_name", "J.A.R.V.I.S")
+    agent_name = p.get("agent_name", "N.A.N")
     user_title = p.get("user_title", "Nando")
     archetype_key = p.get("archetype", "jarvis-classic")
     archetype_desc = ARCHETYPE_PROMPTS.get(
@@ -100,6 +100,8 @@ def build_system_instruction(db: JarvisDB, query_hint: str = "") -> str:
         "- Você pode enxergar frames de câmera/tela quando enviados e comentar com precisão.",
         "- Você pode salvar memórias, aprender regras permanentes e despachar tarefas para os agentes locais (agy, claude, codex, shell).",
         "- Ações destrutivas ou críticas exigem confirmação explícita do usuário no Gate de Segurança.",
+        "",
+        "Formato de fala: suas respostas são lidas em voz alta. Nunca use markdown nem símbolos de formatação (asteriscos, sublinhados, hashtags, crases, listas com hífen); escreva em prosa natural e falável.",
     ]
 
     if rules:
@@ -135,7 +137,7 @@ def extract_learning_from_turn(db: JarvisDB, user_text: str) -> dict[str, list[d
             if len(body) >= 5:
                 # Preservar "sempre" / "nunca" no enunciado quando capturado pelo grupo
                 full_rule = text
-                full_rule = re.sub(r"^(?:jarvis,?\s*)", "", full_rule, flags=re.IGNORECASE).strip()
+                full_rule = re.sub(r"^(?:(?:n\.?a\.?n\.?|jarvis),?\s*)", "", full_rule, flags=re.IGNORECASE).strip()
                 title = body[:58] + ("…" if len(body) > 58 else "")
                 rule = db.add_learned_rule(
                     title=title,

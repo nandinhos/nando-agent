@@ -348,3 +348,64 @@ def test_live_config_includes_compression_resumption_and_modern_fallback(
     assert cfg.system_instruction is not None
     assert any("AUDIO" in str(m) for m in (cfg.response_modalities or []))
 
+
+def test_gemini_key_swap_and_remove_flow(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    db_file = tmp_path / "jarvis.db"
+    env_file = tmp_path / ".env"
+    app = create_app(db_path=db_file, env_path=env_file)
+
+    with TestClient(app) as client:
+        key1 = "AIzaSyFirstSecretKey1111111111AAAA"
+        res1 = client.patch("/api/config", json={"gemini_api_key": key1}).json()
+        assert res1["has_gemini_key"] is True
+        assert res1["active_engine"] == "gemini-4-live"
+        assert res1["gemini_key_masked"].endswith("AAAA")
+        assert (os.stat(env_file).st_mode & 0o777) == 0o600
+
+        key2 = "AIzaSySecondSecretKey222222222BBBB"
+        res2 = client.patch("/api/config", json={"gemini_api_key": key2}).json()
+        assert res2["has_gemini_key"] is True
+        assert res2["active_engine"] == "gemini-4-live"
+        assert res2["gemini_key_masked"].endswith("BBBB")
+        assert key1 not in env_file.read_text(encoding="utf-8")
+        assert key2 in env_file.read_text(encoding="utf-8")
+
+        res3 = client.patch("/api/config", json={"gemini_api_key": ""}).json()
+        assert res3["has_gemini_key"] is False
+        assert res3["active_engine"] == "plan:gemini-cli"
+        assert "GEMINI_API_KEY" not in env_file.read_text(encoding="utf-8")
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+
+def test_nan_branding_default_and_migration(tmp_path: Path) -> None:
+    import json
+    import sqlite3
+
+    # 1. Banco novo inicia com N.A.N e wake_word nan
+    app_new = create_app(db_path=tmp_path / "new.db", env_path=tmp_path / ".env")
+    cfg_new = app_new.state.db.get_all_settings()
+    assert cfg_new["personality"]["agent_name"] == "N.A.N"
+    assert cfg_new["voice"]["wake_word"] == "nan"
+
+    # 2. Banco legado com J.A.R.V.I.S e jarvis migra suavemente para N.A.R.V.I.S -> N.A.N e nan
+    legacy_db = tmp_path / "legacy.db"
+    from backend.db import JarvisDB
+
+    JarvisDB(db_path=legacy_db)
+    with sqlite3.connect(legacy_db) as conn:
+        conn.execute(
+            "UPDATE settings SET value_json = ? WHERE key = 'personality'",
+            (json.dumps({"agent_name": "J.A.R.V.I.S", "user_title": "Nando"}),),
+        )
+        conn.execute(
+            "UPDATE settings SET value_json = ? WHERE key = 'voice'",
+            (json.dumps({"wake_word": "jarvis", "engine": "auto"}),),
+        )
+
+    app_migrated = create_app(db_path=legacy_db, env_path=tmp_path / ".env2")
+    cfg_migrated = app_migrated.state.db.get_all_settings()
+    assert cfg_migrated["personality"]["agent_name"] == "N.A.N"
+    assert cfg_migrated["voice"]["wake_word"] == "nan"
+

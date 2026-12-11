@@ -1,4 +1,4 @@
-"""Servidor FastAPI + WebSocket para o HUD de Tela Única do J.A.R.V.I.S."""
+"""Servidor FastAPI + WebSocket para o HUD de Tela Única do N.A.N."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +90,7 @@ def create_app(
     env_path: Path | str = DEFAULT_ENV_PATH,
 ) -> FastAPI:
     """Factory do aplicativo FastAPI permitindo isolamento total em testes."""
-    app = FastAPI(title="J.A.R.V.I.S Personal Agent", version="0.1.0")
+    app = FastAPI(title="N.A.N Personal Agent", version="0.1.0")
     db = JarvisDB(db_path=db_path)
     resolved_env_path = Path(env_path)
 
@@ -110,7 +111,11 @@ def create_app(
     )
     orchestrator = DevOrchestrator(db=db, emit_event=broadcast)
     engine = JarvisSessionEngine(
-        db=db, orchestrator=orchestrator, emit_event=broadcast, consent_mgr=consent_mgr
+        db=db,
+        orchestrator=orchestrator,
+        emit_event=broadcast,
+        consent_mgr=consent_mgr,
+        env_path=resolved_env_path,
     )
 
     app.state.db = db
@@ -156,12 +161,21 @@ def create_app(
             db.update_settings_section("voice", payload.voice)
         if payload.providers is not None:
             db.update_settings_section("providers", payload.providers)
-        if payload.gemini_api_key is not None:
-            save_env_gemini_key(payload.gemini_api_key, env_path=resolved_env_path)
-            db.log_activity("security", "ok", "Credencial GEMINI_API_KEY atualizada com permissão 0600.")
 
-        await engine.refresh_engine()
-        await engine.push_context_update()
+        key_changed = payload.gemini_api_key is not None
+        if key_changed:
+            cleaned_key = (payload.gemini_api_key or "").strip()
+            save_env_gemini_key(cleaned_key, env_path=resolved_env_path)
+            if cleaned_key:
+                db.log_activity("security", "ok", "Credencial GEMINI_API_KEY atualizada com permissão 0600.")
+            else:
+                db.log_activity("security", "alert", "Credencial GEMINI_API_KEY removida do .env.")
+
+        await engine.refresh_engine(force_reconnect=key_changed)
+        if engine.active_engine == "gemini-4-live" and active_sockets:
+            await engine.start_live_session()
+        else:
+            await engine.push_context_update()
         resp = _safe_config_response()
         await broadcast({"type": "config.synced", **resp})
         return resp
@@ -177,12 +191,44 @@ def create_app(
     @app.post("/api/providers/{provider_id}/test")
     async def test_provider(provider_id: str) -> dict[str, Any]:
         if provider_id == "gemini-live-api":
-            has_key = bool(load_gemini_api_key(resolved_env_path))
-            return {
-                "ok": has_key,
-                "provider_used": "gemini-live-api",
-                "text": "GEMINI_API_KEY configurada." if has_key else "GEMINI_API_KEY ausente.",
-            }
+            raw_key = load_gemini_api_key(resolved_env_path)
+            if not raw_key:
+                return {
+                    "ok": False,
+                    "provider_used": "gemini-live-api",
+                    "error": "GEMINI_API_KEY ausente.",
+                }
+            from backend.gemini_live import TEXT_FALLBACK_MODEL, genai
+
+            if genai is None:
+                return {
+                    "ok": True,
+                    "provider_used": "gemini-live-api",
+                    "latency_ms": 0,
+                    "text": "GEMINI_API_KEY configurada.",
+                }
+            started = time.perf_counter()
+            try:
+                client = genai.Client(api_key=raw_key, http_options={"api_version": "v1beta"})
+                await asyncio.wait_for(
+                    client.aio.models.get(model=TEXT_FALLBACK_MODEL), timeout=10.0
+                )
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                return {
+                    "ok": True,
+                    "provider_used": "gemini-live-api",
+                    "latency_ms": latency_ms,
+                    "text": "Chave válida — Gemini 4 Live pronto.",
+                }
+            except Exception as exc:
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                err_msg = str(exc).replace(raw_key, "***")
+                return {
+                    "ok": False,
+                    "provider_used": "gemini-live-api",
+                    "latency_ms": latency_ms,
+                    "error": err_msg or "Falha ao validar GEMINI_API_KEY.",
+                }
         res = await run_provider_prompt(
             provider_id,
             "Responda apenas com a palavra OK.",

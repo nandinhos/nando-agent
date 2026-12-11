@@ -1,4 +1,4 @@
-"""Central de conectores de provedores e planos locais do J.A.R.V.I.S."""
+"""Central de conectores de provedores e planos locais do N.A.N."""
 
 from __future__ import annotations
 

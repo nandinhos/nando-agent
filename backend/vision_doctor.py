@@ -122,7 +122,7 @@ async def diagnose_screen_frame(
         chosen_provider = providers_cfg.get("primary_brain", "gemini-cli")
 
     prompt = (
-        "Você é o Visual Dev & Layout Doctor do J.A.R.V.I.S. Analise a captura de tela anexada em Português do Brasil.\n"
+        "Você é o Visual Dev & Layout Doctor do N.A.N. Analise a captura de tela anexada em Português do Brasil.\n"
         f"Projeto alvo: {ws}\n"
         f"Sintoma/observação do usuário: {user_hint or 'Verifique erros gerais de interface, console ou layout.'}\n\n"
         "Estruture a resposta em 3 blocos objetivos:\n"

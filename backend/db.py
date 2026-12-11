@@ -1,4 +1,4 @@
-"""Camada de persistência SQLite + FTS5 do J.A.R.V.I.S."""
+"""Camada de persistência SQLite + FTS5 do N.A.N."""
 
 from __future__ import annotations
 
@@ -122,13 +122,35 @@ class JarvisDB:
         with self._connect() as conn:
             for section, payload in defaults.items():
                 row = conn.execute(
-                    "SELECT key FROM settings WHERE key = ?", (section,)
+                    "SELECT key, value_json FROM settings WHERE key = ?", (section,)
                 ).fetchone()
                 if row is None:
                     conn.execute(
                         "INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)",
                         (section, json.dumps(payload, ensure_ascii=False), now),
                     )
+                elif section == "personality":
+                    try:
+                        stored = json.loads(row["value_json"])
+                        if isinstance(stored, dict) and stored.get("agent_name") == "J.A.R.V.I.S":
+                            stored["agent_name"] = "N.A.N"
+                            conn.execute(
+                                "UPDATE settings SET value_json = ?, updated_at = ? WHERE key = ?",
+                                (json.dumps(stored, ensure_ascii=False), now, section),
+                            )
+                    except json.JSONDecodeError:
+                        pass
+                elif section == "voice":
+                    try:
+                        stored = json.loads(row["value_json"])
+                        if isinstance(stored, dict) and stored.get("wake_word") == "jarvis":
+                            stored["wake_word"] = "nan"
+                            conn.execute(
+                                "UPDATE settings SET value_json = ?, updated_at = ? WHERE key = ?",
+                                (json.dumps(stored, ensure_ascii=False), now, section),
+                            )
+                    except json.JSONDecodeError:
+                        pass
 
             rule_count = conn.execute("SELECT COUNT(*) FROM learned_rules").fetchone()[0]
             if rule_count == 0:

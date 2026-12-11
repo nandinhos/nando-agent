@@ -8,9 +8,10 @@ import binascii
 import json
 import re
 import time
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from backend.config import load_gemini_api_key
+from backend.config import DEFAULT_ENV_PATH, load_gemini_api_key
 from backend.db import JarvisDB
 from backend.dev_orchestrator import DevOrchestrator, list_workspaces, validate_workspace_path
 from backend.providers import run_with_plan_failover
@@ -49,11 +50,13 @@ class JarvisSessionEngine:
         orchestrator: DevOrchestrator,
         emit_event: Callable[[dict[str, Any]], Awaitable[None]],
         consent_mgr: VisionConsentManager | None = None,
+        env_path: Path | str = DEFAULT_ENV_PATH,
     ) -> None:
         self.db = db
         self.orchestrator = orchestrator
         self.emit_event = emit_event
         self.consent_mgr = consent_mgr or VisionConsentManager()
+        self.env_path = Path(env_path)
 
         self.session_turns = 0
         self.last_latency_ms: int | None = None
@@ -71,7 +74,7 @@ class JarvisSessionEngine:
         voice_engine = settings["voice"].get("engine", "auto")
         providers_cfg = settings.get("providers", {})
         primary = providers_cfg.get("primary_brain", "gemini-cli")
-        has_key = bool(load_gemini_api_key()) and genai is not None
+        has_key = bool(load_gemini_api_key(self.env_path)) and genai is not None
         if voice_engine == "web-speech":
             return f"plan:{primary}" if providers_cfg.get("prefer_subscription_plans", True) else "web-speech"
         if has_key and voice_engine in {"auto", "gemini-live"}:
@@ -84,10 +87,10 @@ class JarvisSessionEngine:
     def active_engine(self) -> str:
         return self._active_engine
 
-    async def refresh_engine(self) -> str:
+    async def refresh_engine(self, *, force_reconnect: bool = False) -> str:
         """Recalcula o motor ativo após troca de configuração ou chave API."""
         new_engine = self._resolve_engine_name()
-        if new_engine != self._active_engine:
+        if new_engine != self._active_engine or force_reconnect:
             await self.stop_live_session()
             self._active_engine = new_engine
             await self.emit_event(
@@ -202,7 +205,7 @@ class JarvisSessionEngine:
         declarations = [
             decl(
                 "switch_hud_mode",
-                "Alterna o estado visual da tela única do Jarvis.",
+                "Alterna o estado visual da tela única do N.A.N.",
                 {
                     "mode": {
                         "type": "STRING",
@@ -257,7 +260,7 @@ class JarvisSessionEngine:
             ),
             decl(
                 "update_jarvis_config",
-                "Altera configuração de aparência, personalidade ou voz do Jarvis ao vivo.",
+                "Altera configuração de aparência, personalidade ou voz do N.A.N ao vivo.",
                 {
                     "section": {"type": "STRING", "description": "appearance, personality ou voice."},
                     "key": {"type": "STRING", "description": "Nome do campo."},
@@ -342,7 +345,7 @@ class JarvisSessionEngine:
         if self._live_task and not self._live_task.done():
             return True
 
-        api_key = load_gemini_api_key()
+        api_key = load_gemini_api_key(self.env_path)
         if not api_key or genai is None or self._resolve_engine_name() != "gemini-4-live":
             self._active_engine = self._resolve_engine_name()
             return False
@@ -576,7 +579,7 @@ class JarvisSessionEngine:
             return
 
         # 4. Fallback Gemini generate_content (se houver API key)
-        api_key = load_gemini_api_key()
+        api_key = load_gemini_api_key(self.env_path)
         if api_key and genai is not None and not self.db.get_all_settings().get("providers", {}).get("prefer_subscription_plans", True):
             reply = await self._run_gemini_text_fallback(api_key, cleaned, include_vision)
             self.last_latency_ms = int((time.perf_counter() - started) * 1000)
@@ -724,7 +727,7 @@ class JarvisSessionEngine:
 
         # Orquestração direta por voz: "rode/execute <cmd>" ou "claude/codex/agy/gemini/opencode: <prompt>"
         cli_match = re.match(
-            r"^(?:jarvis,?\s*)?(gemini-cli|gemini|claude|codex|opencode|agy)\s*(?::|para)\s*(.+)$",
+            r"^(?:(?:n\.?a\.?n\.?|jarvis),?\s*)?(gemini-cli|gemini|claude|codex|opencode|agy)\s*(?::|para)\s*(.+)$",
             text,
             re.IGNORECASE,
         )
@@ -744,7 +747,7 @@ class JarvisSessionEngine:
             return f"Despachei a tarefa #{task['id']} para o agente {cli}."
 
         shell_match = re.match(
-            r"^(?:jarvis,?\s*)?(?:execute|rode|rodar)\s+(?:o comando\s+)?(.+)$",
+            r"^(?:(?:n\.?a\.?n\.?|jarvis),?\s*)?(?:execute|rode|rodar)\s+(?:o comando\s+)?(.+)$",
             text,
             re.IGNORECASE,
         )

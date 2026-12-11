@@ -1,4 +1,4 @@
-"""Configurações, defaults e gestão segura de credenciais do J.A.R.V.I.S."""
+"""Configurações, defaults e gestão segura de credenciais do N.A.N."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ DEFAULT_SETTINGS: dict[str, dict[str, Any]] = {
         "reduced_motion": "auto",
     },
     "personality": {
-        "agent_name": "J.A.R.V.I.S",
+        "agent_name": "N.A.N",
         "user_title": "Nando",
         "archetype": "jarvis-classic",
         "humor_level": 35,
@@ -38,7 +38,7 @@ DEFAULT_SETTINGS: dict[str, dict[str, Any]] = {
         "voice_name": "Puck",
         "thinking_level": "minimal",
         "activation_mode": "vad",
-        "wake_word": "jarvis",
+        "wake_word": "nan",
         "speech_rate": 1.05,
         "pitch": 1.0,
     },

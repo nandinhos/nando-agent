@@ -24,10 +24,14 @@ export class JarvisAudio {
     this.nextPlayTime = 0;
     this.activeSources = [];
 
+    // Anti-eco: ignora o microfone enquanto o TTS local fala (+ cauda de reverberação)
+    this.localSpeaking = false;
+    this.muteUntil = 0;
+
     this.voiceSettings = {
       engine: 'auto',
       activation_mode: 'vad',
-      wake_word: 'jarvis',
+      wake_word: 'nan',
       speech_rate: 1.05,
       pitch: 1.0,
     };
@@ -80,7 +84,7 @@ export class JarvisAudio {
         await this.audioCtx.audioWorklet.addModule('/static/js/pcm-worklet.js');
         this.workletNode = new AudioWorkletNode(this.audioCtx, 'pcm16-capture-processor');
         this.workletNode.port.onmessage = (ev) => {
-          if (!this.micActive || !(ev.data instanceof ArrayBuffer)) return;
+          if (!this.micActive || this._isEchoWindow() || !(ev.data instanceof ArrayBuffer)) return;
           this.onPcmChunk?.(this._bytesToBase64(new Uint8Array(ev.data)));
         };
         src.connect(this.workletNode);
@@ -94,7 +98,7 @@ export class JarvisAudio {
       this.silentGain = this.audioCtx.createGain();
       this.silentGain.gain.value = 0;
       this.processor.onaudioprocess = (ev) => {
-        if (!this.micActive) return;
+        if (!this.micActive || this._isEchoWindow()) return;
         const input = ev.inputBuffer.getChannelData(0);
         const pcm = this._floatToPcm16Base64(input);
         this.onPcmChunk?.(pcm);
@@ -140,6 +144,10 @@ export class JarvisAudio {
     this.onSpeechEnd?.();
   }
 
+  _isEchoWindow() {
+    return this.localSpeaking || performance.now() < this.muteUntil;
+  }
+
   _startMeterLoop() {
     const data = new Uint8Array(this.analyser.frequencyBinCount);
     const tick = () => {
@@ -169,13 +177,15 @@ export class JarvisAudio {
     rec.continuous = true;
     rec.interimResults = false;
     rec.onresult = (event) => {
+      if (this._isEchoWindow()) return;
       const last = event.results[event.results.length - 1];
       if (!last?.isFinal) return;
       const text = last[0]?.transcript?.trim();
       if (!text) return;
       if (this.voiceSettings.activation_mode === 'wake-word') {
-        const wake = (this.voiceSettings.wake_word || 'jarvis').toLowerCase();
-        if (!text.toLowerCase().includes(wake)) return;
+        const wake = (this.voiceSettings.wake_word || 'nan').toLowerCase().replace(/\./g, '');
+        const normalizedText = text.toLowerCase().replace(/\./g, '');
+        if (!normalizedText.includes(wake)) return;
       }
       this.onTranscript?.(text);
     };
@@ -230,9 +240,26 @@ export class JarvisAudio {
       this.nextPlayTime = this.playCtx.currentTime;
     }
     window.speechSynthesis?.cancel();
+    this.localSpeaking = false;
+  }
+
+  static cleanForSpeech(text) {
+    return String(text || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+      .replace(/^\s*>\s?/gm, '')
+      .replace(/^\s*[-*+]\s+/gm, '')
+      .replace(/^\s*[-*_]{3,}\s*$/gm, ' ')
+      .replace(/[*_~#`|^\\]+/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
   }
 
   speakLocal(text) {
+    text = JarvisAudio.cleanForSpeech(text);
     if (!('speechSynthesis' in window) || !text) return;
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
@@ -242,9 +269,17 @@ export class JarvisAudio {
     const voices = window.speechSynthesis.getVoices();
     const ptVoice = voices.find((v) => v.lang.toLowerCase().startsWith('pt'));
     if (ptVoice) utter.voice = ptVoice;
-    utter.onstart = () => this.onSpeakState?.(true);
-    utter.onend = () => this.onSpeakState?.(false);
-    utter.onerror = () => this.onSpeakState?.(false);
+    const done = () => {
+      this.localSpeaking = false;
+      this.muteUntil = performance.now() + 700;
+      this.onSpeakState?.(false);
+    };
+    utter.onstart = () => {
+      this.localSpeaking = true;
+      this.onSpeakState?.(true);
+    };
+    utter.onend = done;
+    utter.onerror = done;
     window.speechSynthesis.speak(utter);
   }
 

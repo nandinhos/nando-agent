@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>J.A.R.V.I.S · Agente Pessoal</title>
+  <title>N.A.N · Agente Pessoal</title>
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/hud.css">
 </head>
@@ -12,7 +12,7 @@
     <div class="brand">
       <span class="brand-orb" aria-hidden="true"></span>
       <div>
-        <div class="brand-title" id="brand-agent-name">J.A.R.V.I.S</div>
+        <div class="brand-title" id="brand-agent-name">N.A.N</div>
         <div class="brand-sub" id="brand-user-sub">ASSISTENTE PESSOAL · NANDO</div>
       </div>
     </div>
@@ -30,6 +30,7 @@
       <button type="button" class="hud-btn" id="btn-mic" aria-pressed="false">MIC OFF</button>
       <button type="button" class="hud-btn" id="btn-cam" aria-pressed="false">CÂMERA</button>
       <button type="button" class="hud-btn" id="btn-screen" aria-pressed="false">TELA</button>
+      <button type="button" class="hud-btn" id="btn-api-key" aria-pressed="false" title="Configurar ou trocar GEMINI_API_KEY">API KEY: OFF</button>
       <button type="button" class="hud-btn" id="btn-settings" command="show-modal" commandfor="settings-dialog">CONFIGURAÇÕES</button>
     </div>
   </header>
@@ -87,7 +88,7 @@
         <div class="core-status" id="core-status-text">EM ESPERA</div>
 
         <div class="core-transcript" id="transcript-box" aria-live="polite">
-          <div class="tx-msg agent">Sistemas operacionais. Diga "Jarvis" ou envie um comando abaixo.</div>
+          <div class="tx-msg agent">Sistemas operacionais. Diga "N.A.N" ou envie um comando abaixo.</div>
         </div>
       </div>
     </section>
@@ -222,7 +223,7 @@
 
   <footer class="hud-dock">
     <form class="dock-form" id="command-form">
-      <input type="text" class="hud-input" id="command-input" placeholder='Fale ou digite um comando... (ex: "Jarvis, aprenda que sempre usamos pytest", "modo dev", "claude: ...")' autocomplete="off">
+      <input type="text" class="hud-input" id="command-input" placeholder='Fale ou digite um comando... (ex: "N.A.N, aprenda que sempre usamos pytest", "modo dev", "claude: ...")' autocomplete="off">
       <button type="submit" class="hud-btn" style="border-color:var(--accent);color:var(--text)">ENVIAR</button>
     </form>
   </footer>
@@ -230,7 +231,7 @@
   <!-- Modal de Configurações (Nativo <dialog>, sem role/aria-modal redundantes) -->
   <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
     <div class="dlg-head">
-      <h1 id="settings-title">CONFIGURAÇÕES DO J.A.R.V.I.S</h1>
+      <h1 id="settings-title">CONFIGURAÇÕES DO N.A.N</h1>
       <button type="button" class="hud-btn" id="settings-close" autofocus>FECHAR</button>
     </div>
     <div class="dlg-body">
@@ -291,7 +292,7 @@
           <div class="field">
             <label for="cfg-archetype">ARQUÉTIPO</label>
             <select class="hud-select" id="cfg-archetype">
-              <option value="jarvis-classic">J.A.R.V.I.S Clássico</option>
+              <option value="jarvis-classic">N.A.N Clássico (Mordomo Técnico)</option>
               <option value="staff-pragmatic">Engenheiro Staff Pragmático</option>
               <option value="mentor-socratic">Mentor Socrático</option>
               <option value="tactical-concise">Tático Conciso</option>
@@ -332,7 +333,7 @@
             <label for="cfg-activation-mode">ATIVAÇÃO</label>
             <select class="hud-select" id="cfg-activation-mode">
               <option value="vad">Contínua (VAD)</option>
-              <option value="wake-word">Wake-Word ("Jarvis")</option>
+              <option value="wake-word">Wake-Word ("N.A.N")</option>
               <option value="ptt">Push-to-Talk (Espaço)</option>
             </select>
           </div>
@@ -346,6 +347,20 @@
         </div>
 
         <div data-tab-panel="credentials" class="field-grid" hidden>
+          <div class="field api-key-box" style="grid-column:1/-1">
+            <label for="cfg-gemini-key">TOKEN GEMINI API (GEMINI 4 LIVE ÁUDIO · .env 0600)</label>
+            <div class="api-key-row">
+              <input type="password" class="hud-input" id="cfg-gemini-key" autocomplete="off" placeholder="Cole seu token AIza... para salvar ou trocar">
+              <button type="button" class="hud-btn" id="btn-toggle-key-visibility">MOSTRAR</button>
+            </div>
+            <div class="api-key-actions">
+              <button type="button" class="hud-btn" id="btn-save-gemini-key" style="border-color:var(--accent);color:var(--text)">SALVAR / TROCAR TOKEN</button>
+              <button type="button" class="hud-btn" id="btn-test-gemini-key">TESTAR TOKEN</button>
+              <button type="button" class="hud-btn" id="btn-remove-gemini-key" style="border-color:var(--s-alert);color:var(--s-alert)">REMOVER TOKEN</button>
+            </div>
+            <small class="mono muted" id="cfg-gemini-masked">Nenhuma chave configurada (usando planos locais)</small>
+            <small class="mono" id="cfg-gemini-feedback" style="min-height:14px"></small>
+          </div>
           <div class="field">
             <label for="cfg-primary-brain">CONECTOR OFICIAL PRINCIPAL</label>
             <select class="hud-select" id="cfg-primary-brain">
@@ -386,11 +401,6 @@
           <div class="field" style="grid-column:1/-1">
             <label>STATUS DOS CONECTORES DETECTADOS (OBSERVED)</label>
             <div id="providers-list" class="providers-grid"></div>
-          </div>
-          <div class="field" style="grid-column:1/-1">
-            <label for="cfg-gemini-key">GEMINI_API_KEY OPCIONAL PARA AUDIO LIVE WEBSOCKET (.env 0600)</label>
-            <input type="password" class="hud-input" id="cfg-gemini-key" placeholder="Cole sua chave AIza... apenas se quiser usar Gemini 4 Live Audio WebSocket">
-            <small class="mono muted" id="cfg-gemini-masked">Nenhuma chave configurada</small>
           </div>
         </div>
 

@@ -899,6 +899,32 @@ html:is(:active-view-transition-type(collapse), [data-vt-dir="collapse"])::view-
   font-size: 12px;
 }
 
+.api-key-box {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  gap: 8px;
+}
+
+.api-key-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.api-key-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#btn-api-key[aria-pressed="true"] {
+  color: var(--s-ok);
+  border-color: var(--s-ok);
+  background: color-mix(in srgb, var(--s-ok) 15%, transparent);
+}
+
 .vision-viewport {
   position: relative;
   border-radius: 12px;

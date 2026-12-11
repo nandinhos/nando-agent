@@ -1,1 +1,1 @@
-"""Pacote backend do agente pessoal J.A.R.V.I.S."""
+"""Pacote backend do agente pessoal N.A.N."""

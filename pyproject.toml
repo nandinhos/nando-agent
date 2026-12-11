@@ -1,7 +1,7 @@
 [project]
 name = "nando-agent"
 version = "0.1.0"
-description = "J.A.R.V.I.S - Agente Pessoal Multimodal com Visão, Voz, Memória, Autoaprendizagem e Orquestração Dev"
+description = "N.A.N - Agente Pessoal Multimodal com Visão, Voz, Memória, Autoaprendizagem e Orquestração Dev"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
