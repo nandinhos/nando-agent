@@ -1,0 +1,247 @@
+"""Testes determinísticos do backend J.A.R.V.I.S."""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.self_learning import build_system_instruction
+
+
+def test_secret_masking_and_env_permissions(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    db_file = tmp_path / "jarvis.db"
+    env_file = tmp_path / ".env"
+    app = create_app(db_path=db_file, env_path=env_file)
+
+    fake_secret = "AIzaSyTestFakeSecretKey9876543210"
+    with TestClient(app) as client:
+        patch_resp = client.patch(
+            "/api/config",
+            json={
+                "appearance": {"theme_preset": "mark-gold"},
+                "gemini_api_key": fake_secret,
+            },
+        )
+        assert patch_resp.status_code == 200
+        body = patch_resp.json()
+        assert body["has_gemini_key"] is True
+        assert fake_secret not in str(body)
+        assert body["gemini_key_masked"].startswith("AIzaSy")
+        assert body["gemini_key_masked"].endswith("3210")
+        assert body["settings"]["appearance"]["theme_preset"] == "mark-gold"
+
+        get_resp = client.get("/api/config")
+        assert get_resp.status_code == 200
+        assert fake_secret not in get_resp.text
+
+    mode = os.stat(env_file).st_mode & 0o777
+    assert mode == 0o600
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+
+def test_memory_fts5_self_learning_and_export(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    with TestClient(app) as client:
+        m_resp = client.post(
+            "/api/memories",
+            json={
+                "content": "O projeto principal do Nando usa FastAPI e SQLite FTS5",
+                "kind": "project",
+                "tags": "python,fastapi",
+                "importance": 5,
+            },
+        )
+        assert m_resp.status_code == 200
+
+        search_resp = client.get("/api/memories?q=FastAPI")
+        assert search_resp.status_code == 200
+        items = search_resp.json()["items"]
+        assert len(items) == 1
+        assert "FastAPI" in items[0]["content"]
+
+        with client.websocket_connect("/ws") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "session.ready"
+
+            ws.send_json(
+                {
+                    "type": "text.command",
+                    "text": "Jarvis, aprenda que sempre devemos rodar pytest antes do commit",
+                }
+            )
+            events = []
+            for _ in range(8):
+                msg = ws.receive_json()
+                events.append(msg)
+                if msg.get("type") == "core.state" and msg.get("state") == "ocioso":
+                    break
+
+            assert any(e.get("type") == "learning.batch" for e in events)
+
+        compiled = build_system_instruction(app.state.db)
+        assert "pytest antes do commit" in compiled
+
+        export_resp = client.get("/api/memory/export-dev-memory")
+        assert export_resp.status_code == 200
+        exported = export_resp.json()
+        assert exported["count"] >= 2
+        assert all({"title", "description", "type", "scope", "stack"} <= set(i.keys()) for i in exported["items"])
+
+
+def test_dev_orchestrator_safe_and_critical_gate(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    with TestClient(app) as client:
+        # 1. Execução segura (low risk)
+        safe_resp = client.post(
+            "/api/dev/dispatch",
+            json={
+                "title": "Checar Python",
+                "agent_cli": "shell",
+                "command_or_prompt": "python3 --version",
+            },
+        )
+        assert safe_resp.status_code == 200
+        safe_id = safe_resp.json()["task"]["id"]
+
+        final_task = None
+        for _ in range(30):
+            tasks_resp = client.get("/api/dev/tasks").json()["items"]
+            final_task = next(t for t in tasks_resp if t["id"] == safe_id)
+            if final_task["status"] in {"done", "failed"}:
+                break
+            time.sleep(0.1)
+
+        assert final_task is not None
+        assert final_task["status"] == "done"
+        assert final_task["exit_code"] == 0
+        assert "Python 3" in final_task["output_tail"]
+
+        # 2. Execução crítica bloqueada pelo Safety Gate
+        crit_resp = client.post(
+            "/api/dev/dispatch",
+            json={
+                "title": "Forçar push",
+                "agent_cli": "shell",
+                "command_or_prompt": "git push --force origin main",
+            },
+        )
+        assert crit_resp.status_code == 200
+        crit_task = crit_resp.json()["task"]
+        assert crit_task["risk_level"] == "critical"
+        assert crit_task["status"] == "pending_approval"
+
+        cancel_resp = client.post(f"/api/dev/tasks/{crit_task['id']}/cancel")
+        assert cancel_resp.status_code == 200
+        assert cancel_resp.json()["task"]["status"] == "cancelled"
+
+
+def test_websocket_mode_switching(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "session.ready"
+
+            ws.send_json(
+                {"type": "text.command", "text": "Jarvis, mude para o modo desenvolvimento"}
+            )
+            received = []
+            for _ in range(8):
+                msg = ws.receive_json()
+                received.append(msg)
+                if msg.get("type") == "core.state" and msg.get("state") == "ocioso":
+                    break
+
+            assert any(m.get("type") == "hud.mode" and m.get("mode") == "dev" for m in received)
+            assert any(m.get("type") == "transcript.agent" for m in received)
+
+
+def test_providers_discovery_and_default_plan(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    with TestClient(app) as client:
+        resp = client.get("/api/providers")
+        assert resp.status_code == 200
+        data = resp.json()
+        ids = {item["id"] for item in data["items"]}
+        assert {"gemini-cli", "agy", "claude", "codex", "opencode"} <= ids
+        assert data["settings"]["primary_brain"] == "gemini-cli"
+        assert data["settings"]["prefer_subscription_plans"] is True
+
+
+def test_vision_strict_consent_gate_and_revoke(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    sample_b64 = "aGVsbG8="  # "hello" em base64 para validar pipeline de arquivo
+
+    with TestClient(app) as client:
+        # 1. Bloqueio REST sem consentimento
+        diag_blocked = client.post("/api/vision/diagnose", json={"frame_b64": sample_b64})
+        assert diag_blocked.status_code == 403
+        assert not (tmp_path / "vision_captures" / "latest_capture.jpg").exists()
+
+        # 2. Bloqueio WS sem consentimento
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_json()  # session.ready
+            ws.send_json({"type": "vision.frame", "data": sample_b64})
+            denied = ws.receive_json()
+            assert denied["type"] == "vision.denied"
+
+        # 3. Concessão de consentimento + gravação 0600 + revogação com limpeza física
+        grant_resp = client.post(
+            "/api/vision/consent", json={"source": "screen", "scope": "snapshot"}
+        )
+        assert grant_resp.status_code == 200
+        assert grant_resp.json()["authorized"] is True
+
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+            ws.send_json({"type": "vision.frame", "data": sample_b64})
+            time.sleep(0.05)
+
+        saved_file = tmp_path / "vision_captures" / "latest_capture.jpg"
+        assert saved_file.exists()
+        assert (os.stat(saved_file).st_mode & 0o777) == 0o600
+
+        revoke_resp = client.post("/api/vision/revoke")
+        assert revoke_resp.status_code == 200
+        assert revoke_resp.json()["authorized"] is False
+        assert not saved_file.exists()
+
+
+async def test_plan_failover_and_fix_layout_dispatch(tmp_path: Path, monkeypatch) -> None:
+    from backend import providers as providers_mod
+
+    calls: list[str] = []
+
+    async def fake_run_provider_prompt(provider_id: str, prompt: str, **kwargs):
+        calls.append(provider_id)
+        if provider_id == "gemini-cli":
+            return {"ok": False, "provider_used": "gemini-cli", "error": "429 quota exceeded", "quota_error": True}
+        return {"ok": True, "provider_used": provider_id, "model_used": "default", "text": "Failover OK"}
+
+    monkeypatch.setattr(providers_mod, "run_provider_prompt", fake_run_provider_prompt)
+    monkeypatch.setattr(providers_mod, "discover_binary", lambda name: f"/usr/bin/{name}")
+
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    res = await providers_mod.run_with_plan_failover(app.state.db, "Teste failover")
+    assert res["ok"] is True
+    assert res["failover_from"] == "gemini-cli"
+    assert res["provider_used"] != "gemini-cli"
+    assert len(calls) >= 2
+
+    with TestClient(app) as client:
+        client.post("/api/vision/consent", json={"source": "screen", "scope": "snapshot"})
+        fix_resp = client.post(
+            "/api/vision/fix-layout",
+            json={"frame_b64": "aGVsbG8=", "hint": "Corrigir sobreposição do topo", "provider_id": "shell"},
+        )
+        assert fix_resp.status_code == 200
+        assert fix_resp.json()["task"]["title"].startswith("Visual Fix")
+
