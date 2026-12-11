@@ -90,7 +90,7 @@ def create_app(
     env_path: Path | str = DEFAULT_ENV_PATH,
 ) -> FastAPI:
     """Factory do aplicativo FastAPI permitindo isolamento total em testes."""
-    app = FastAPI(title="N.A.N Personal Agent", version="0.2.0")
+    app = FastAPI(title="N.A.N Personal Agent", version="0.2.1")
     db = JarvisDB(db_path=db_path)
     resolved_env_path = Path(env_path)
 
