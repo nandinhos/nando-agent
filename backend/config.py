@@ -41,6 +41,9 @@ DEFAULT_SETTINGS: dict[str, dict[str, Any]] = {
         "wake_word": "nan",
         "speech_rate": 1.05,
         "pitch": 1.0,
+        "economy_mode": True,
+        "noise_gate": True,
+        "idle_sleep_seconds": 90,
     },
     "providers": {
         "primary_brain": "gemini-cli",

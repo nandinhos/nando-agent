@@ -90,7 +90,7 @@ def create_app(
     env_path: Path | str = DEFAULT_ENV_PATH,
 ) -> FastAPI:
     """Factory do aplicativo FastAPI permitindo isolamento total em testes."""
-    app = FastAPI(title="N.A.N Personal Agent", version="0.1.0")
+    app = FastAPI(title="N.A.N Personal Agent", version="0.2.0")
     db = JarvisDB(db_path=db_path)
     resolved_env_path = Path(env_path)
 
@@ -172,9 +172,7 @@ def create_app(
                 db.log_activity("security", "alert", "Credencial GEMINI_API_KEY removida do .env.")
 
         await engine.refresh_engine(force_reconnect=key_changed)
-        if engine.active_engine == "gemini-4-live" and active_sockets:
-            await engine.start_live_session()
-        else:
+        if not key_changed:
             await engine.push_context_update()
         resp = _safe_config_response()
         await broadcast({"type": "config.synced", **resp})
@@ -311,7 +309,12 @@ def create_app(
             session_turns=engine.session_turns,
             last_latency_ms=engine.last_latency_ms,
             active_engine=engine.active_engine,
+            token_usage=engine.get_usage_snapshot(),
         )
+
+    @app.get("/api/usage")
+    async def get_usage() -> dict[str, Any]:
+        return engine.get_usage_snapshot()
 
     @app.get("/api/activity")
     async def get_activity() -> dict[str, Any]:
@@ -437,6 +440,7 @@ def create_app(
                     session_turns=engine.session_turns,
                     last_latency_ms=engine.last_latency_ms,
                     active_engine=engine.active_engine,
+                    token_usage=engine.get_usage_snapshot(),
                 ),
                 "activity": db.list_activity(limit=20),
                 "tasks": db.list_dev_tasks(limit=20),
@@ -444,8 +448,7 @@ def create_app(
             }
         )
 
-        if engine.active_engine == "gemini-4-live":
-            await engine.start_live_session()
+        # Sessão Gemini Live conecta sob demanda (Lazy Live) ao falar ou enviar comando.
 
         try:
             while True:
@@ -468,9 +471,14 @@ def create_app(
                         include_vision=bool(data.get("include_vision", False)),
                     )
                 elif msg_type == "live.connect":
-                    started = await engine.start_live_session()
+                    started = await engine.ensure_live_session()
                     await websocket.send_json(
-                        {"type": "live.status", "connected": started, "active_engine": engine.active_engine}
+                        {
+                            "type": "live.status",
+                            "connected": started,
+                            "active_engine": engine.active_engine,
+                            "token_usage": engine.get_usage_snapshot(),
+                        }
                     )
                 elif msg_type == "telemetry.ping":
                     await websocket.send_json(
@@ -480,6 +488,7 @@ def create_app(
                                 session_turns=engine.session_turns,
                                 last_latency_ms=engine.last_latency_ms,
                                 active_engine=engine.active_engine,
+                                token_usage=engine.get_usage_snapshot(),
                             ),
                         }
                     )

@@ -342,11 +342,16 @@ def test_live_config_includes_compression_resumption_and_modern_fallback(
 
     cfg = engine._build_live_config()
     assert cfg.context_window_compression is not None
-    assert cfg.context_window_compression.trigger_tokens == 25000
-    assert cfg.context_window_compression.sliding_window.target_tokens == 8000
+    assert cfg.context_window_compression.trigger_tokens == 12000
+    assert cfg.context_window_compression.sliding_window.target_tokens == 4000
     assert cfg.session_resumption is not None
     assert cfg.system_instruction is not None
     assert any("AUDIO" in str(m) for m in (cfg.response_modalities or []))
+
+    app.state.db.update_settings_section("voice", {"economy_mode": False})
+    cfg_full = engine._build_live_config()
+    assert cfg_full.context_window_compression.trigger_tokens == 25000
+    assert cfg_full.context_window_compression.sliding_window.target_tokens == 8000
 
 
 def test_gemini_key_swap_and_remove_flow(tmp_path: Path, monkeypatch) -> None:
@@ -408,4 +413,39 @@ def test_nan_branding_default_and_migration(tmp_path: Path) -> None:
     cfg_migrated = app_migrated.state.db.get_all_settings()
     assert cfg_migrated["personality"]["agent_name"] == "N.A.N"
     assert cfg_migrated["voice"]["wake_word"] == "nan"
+
+
+async def test_token_usage_recording_and_usage_endpoint(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
+    engine = app.state.engine
+    engine._live_session_id = "sess-test-01"
+
+    fake_msg = SimpleNamespace(
+        usage_metadata=SimpleNamespace(
+            prompt_token_count=1200,
+            cached_content_token_count=400,
+            response_token_count=350,
+            thoughts_token_count=0,
+            total_token_count=1550,
+        ),
+        session_resumption_update=None,
+        go_away=None,
+        server_content=None,
+        tool_call=None,
+    )
+    await engine._handle_live_message(session=None, message=fake_msg)
+
+    with TestClient(app) as client:
+        usage = client.get("/api/usage").json()
+        assert usage["session"]["prompt_tokens"] == 1200
+        assert usage["session"]["cached_tokens"] == 400
+        assert usage["session"]["response_tokens"] == 350
+        assert usage["today"]["requests"] == 1
+        assert usage["today"]["total_tokens"] == 1550
+
+        tel = client.get("/api/telemetry").json()
+        assert tel["token_usage"]["today"]["total_tokens"] == 1550
 

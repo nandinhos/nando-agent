@@ -81,6 +81,7 @@ def collect_telemetry(
     session_turns: int = 0,
     last_latency_ms: int | None = None,
     active_engine: str = "fallback-deterministic",
+    token_usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Retorna snapshot completo de telemetria real OBSERVED."""
     mem = _read_memory_stats()
@@ -101,4 +102,5 @@ def collect_telemetry(
         "session_turns": session_turns,
         "last_latency_ms": last_latency_ms,
         "active_engine": active_engine,
+        "token_usage": token_usage or {},
     }

@@ -34,11 +34,21 @@ export class JarvisAudio {
       wake_word: 'nan',
       speech_rate: 1.05,
       pitch: 1.0,
+      economy_mode: true,
+      noise_gate: true,
     };
+    this._fallbackSpeaking = false;
+    this._fallbackSilentChunks = 0;
   }
 
   updateSettings(voiceSettings) {
     this.voiceSettings = { ...this.voiceSettings, ...voiceSettings };
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'config',
+        vadEnabled: this.voiceSettings.noise_gate !== false,
+      });
+    }
   }
 
   setActiveEngine(engineName) {
@@ -78,14 +88,27 @@ export class JarvisAudio {
     this.analyser.fftSize = 128;
     src.connect(this.analyser);
 
-    // Captura PCM16 16kHz para Gemini Live via AudioWorkletNode (com fallback seguro)
+    // Captura PCM16 16kHz para Gemini Live via AudioWorkletNode com Noise Gate RMS
     if (this.audioCtx.audioWorklet) {
       try {
         await this.audioCtx.audioWorklet.addModule('/static/js/pcm-worklet.js');
         this.workletNode = new AudioWorkletNode(this.audioCtx, 'pcm16-capture-processor');
+        this.workletNode.port.postMessage({
+          type: 'config',
+          vadEnabled: this.voiceSettings.noise_gate !== false,
+          rmsThreshold: 0.012,
+          hangoverChunks: 5,
+        });
         this.workletNode.port.onmessage = (ev) => {
-          if (!this.micActive || this._isEchoWindow() || !(ev.data instanceof ArrayBuffer)) return;
-          this.onPcmChunk?.(this._bytesToBase64(new Uint8Array(ev.data)));
+          if (!this.micActive || this._isEchoWindow()) return;
+          const payload = ev.data;
+          if (payload instanceof ArrayBuffer) {
+            this.onPcmChunk?.(this._bytesToBase64(new Uint8Array(payload)));
+          } else if (payload?.type === 'pcm' && payload.buffer instanceof ArrayBuffer) {
+            this.onPcmChunk?.(this._bytesToBase64(new Uint8Array(payload.buffer)));
+          } else if (payload?.type === 'vad' && payload.speaking === false) {
+            this.onSpeechEnd?.();
+          }
         };
         src.connect(this.workletNode);
       } catch {
@@ -94,12 +117,33 @@ export class JarvisAudio {
     }
 
     if (!this.workletNode) {
+      this._fallbackSpeaking = false;
+      this._fallbackSilentChunks = 0;
       this.processor = this.audioCtx.createScriptProcessor(2048, 1, 1);
       this.silentGain = this.audioCtx.createGain();
       this.silentGain.gain.value = 0;
       this.processor.onaudioprocess = (ev) => {
         if (!this.micActive || this._isEchoWindow()) return;
         const input = ev.inputBuffer.getChannelData(0);
+        if (this.voiceSettings.noise_gate !== false) {
+          let sumSq = 0;
+          for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
+          const rms = Math.sqrt(sumSq / input.length);
+          if (rms >= 0.012) {
+            this._fallbackSpeaking = true;
+            this._fallbackSilentChunks = 0;
+          } else if (this._fallbackSpeaking) {
+            this._fallbackSilentChunks += 1;
+            if (this._fallbackSilentChunks > 5) {
+              this._fallbackSpeaking = false;
+              this._fallbackSilentChunks = 0;
+              this.onSpeechEnd?.();
+              return;
+            }
+          } else {
+            return;
+          }
+        }
         const pcm = this._floatToPcm16Base64(input);
         this.onPcmChunk?.(pcm);
       };

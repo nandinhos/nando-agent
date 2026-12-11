@@ -113,6 +113,19 @@ class JarvisDB:
                     message TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS token_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    model TEXT NOT NULL,
+                    prompt_tokens INTEGER DEFAULT 0,
+                    cached_tokens INTEGER DEFAULT 0,
+                    response_tokens INTEGER DEFAULT 0,
+                    thoughts_tokens INTEGER DEFAULT 0,
+                    total_tokens INTEGER DEFAULT 0,
+                    turns INTEGER DEFAULT 0,
+                    started_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -513,3 +526,86 @@ class JarvisDB:
                 "SELECT * FROM activity_feed ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # ===== Telemetria de Tokens =====
+
+    def upsert_token_session(
+        self,
+        session_id: str,
+        model: str,
+        *,
+        prompt_tokens: int,
+        cached_tokens: int,
+        response_tokens: int,
+        thoughts_tokens: int,
+        total_tokens: int,
+        turns: int,
+    ) -> None:
+        now = utc_now()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO token_sessions
+                    (session_id, model, prompt_tokens, cached_tokens, response_tokens, thoughts_tokens, total_tokens, turns, started_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    model = excluded.model,
+                    prompt_tokens = excluded.prompt_tokens,
+                    cached_tokens = excluded.cached_tokens,
+                    response_tokens = excluded.response_tokens,
+                    thoughts_tokens = excluded.thoughts_tokens,
+                    total_tokens = excluded.total_tokens,
+                    turns = excluded.turns,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    session_id,
+                    model,
+                    int(prompt_tokens),
+                    int(cached_tokens),
+                    int(response_tokens),
+                    int(thoughts_tokens),
+                    int(total_tokens),
+                    int(turns),
+                    now,
+                    now,
+                ),
+            )
+
+    def get_token_usage_summary(self) -> dict[str, Any]:
+        today_prefix = utc_now()[:10]
+        with self._connect() as conn:
+            today_row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS requests,
+                    COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                    COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+                    COALESCE(SUM(response_tokens), 0) AS response_tokens,
+                    COALESCE(SUM(thoughts_tokens), 0) AS thoughts_tokens,
+                    COALESCE(SUM(total_tokens), 0) AS total_tokens
+                FROM token_sessions
+                WHERE substr(started_at, 1, 10) = ?
+                """,
+                (today_prefix,),
+            ).fetchone()
+            all_row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS requests,
+                    COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                    COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+                    COALESCE(SUM(response_tokens), 0) AS response_tokens,
+                    COALESCE(SUM(thoughts_tokens), 0) AS thoughts_tokens,
+                    COALESCE(SUM(total_tokens), 0) AS total_tokens
+                FROM token_sessions
+                """
+            ).fetchone()
+            recent_rows = conn.execute(
+                "SELECT * FROM token_sessions ORDER BY updated_at DESC LIMIT 10"
+            ).fetchall()
+        return {
+            "today": dict(today_row) if today_row else {},
+            "all_time": dict(all_row) if all_row else {},
+            "recent_sessions": [dict(r) for r in recent_rows],
+        }

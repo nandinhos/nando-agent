@@ -218,6 +218,10 @@ function applySettingsToDom(cfg) {
   document.getElementById('cfg-thinking-level').value = voice.thinking_level;
   document.getElementById('cfg-activation-mode').value = voice.activation_mode;
   document.getElementById('cfg-speech-rate').value = voice.speech_rate;
+  const econEl = document.getElementById('cfg-economy-mode');
+  if (econEl) econEl.checked = voice.economy_mode !== false;
+  const gateEl = document.getElementById('cfg-noise-gate');
+  if (gateEl) gateEl.checked = voice.noise_gate !== false;
 
   document.getElementById('cfg-gemini-masked').textContent = cfg.has_gemini_key
     ? `Chave ativa: ${cfg.gemini_key_masked}`
@@ -258,6 +262,30 @@ function updateVisionStatusUi(st) {
   }
 }
 
+function renderTokenUsage(u) {
+  if (!u) return;
+  const liveEl = document.getElementById('tel-live-state');
+  const sessEl = document.getElementById('tel-tokens-session');
+  const todayEl = document.getElementById('tel-tokens-today');
+  const reqEl = document.getElementById('tel-requests-today');
+
+  if (liveEl) {
+    liveEl.textContent = u.live_connected ? 'CONECTADA' : 'SOB DEMANDA';
+    liveEl.style.color = u.live_connected ? 'var(--s-ok)' : 'var(--muted)';
+  }
+  const s = u.session || {};
+  if (sessEl) {
+    sessEl.textContent = `${(s.prompt_tokens || 0).toLocaleString('pt-BR')} / ${(s.response_tokens || 0).toLocaleString('pt-BR')}`;
+  }
+  const td = u.today || {};
+  if (todayEl) {
+    todayEl.textContent = `${(s.cached_tokens || 0).toLocaleString('pt-BR')} cache · ${(td.total_tokens || 0).toLocaleString('pt-BR')} hoje`;
+  }
+  if (reqEl) {
+    reqEl.textContent = `${td.requests || 0} req`;
+  }
+}
+
 function renderTelemetry(t) {
   if (!t) return;
   document.getElementById('tel-cpu').textContent = `${t.cpu_percent}%`;
@@ -268,6 +296,7 @@ function renderTelemetry(t) {
   document.getElementById('tel-turns').textContent = String(t.session_turns);
   document.getElementById('tel-conns').textContent = `${t.connections_online}/${t.connections_total}`;
   document.getElementById('tel-latency').textContent = t.last_latency_ms != null ? `${t.last_latency_ms} ms` : '-- ms';
+  if (t.token_usage) renderTokenUsage(t.token_usage);
 
   const chips = document.getElementById('tel-chips');
   chips.replaceChildren();
@@ -636,6 +665,10 @@ function connectWs() {
       case 'telemetry.update':
         renderTelemetry(msg.telemetry);
         break;
+      case 'usage.updated':
+      case 'live.status':
+        if (msg.token_usage) renderTokenUsage(msg.token_usage);
+        break;
       case 'dev.terminal_chunk': {
         const term = document.getElementById('dev-terminal');
         term.textContent += msg.chunk;
@@ -682,6 +715,9 @@ document.getElementById('btn-mic').addEventListener('click', async (e) => {
     e.currentTarget.setAttribute('aria-pressed', String(active));
     e.currentTarget.textContent = active ? 'MIC ON' : 'MIC OFF';
     setCoreState(active ? 'ouvindo' : 'ocioso');
+    if (active && audio.activeEngine === 'gemini-4-live') {
+      sendWs({ type: 'live.connect' });
+    }
   } catch (err) {
     appendTranscript('agent', `Erro no microfone: ${err.message}`);
   }
@@ -708,6 +744,9 @@ window.addEventListener('keydown', async (e) => {
       btn.setAttribute('aria-pressed', 'true');
       btn.textContent = 'MIC ON (PTT)';
       setCoreState('ouvindo');
+      if (audio.activeEngine === 'gemini-4-live') {
+        sendWs({ type: 'live.connect' });
+      }
     } catch (err) {
       pttHolding = false;
       appendTranscript('agent', `Erro no microfone: ${err.message}`);
@@ -1118,6 +1157,8 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
       thinking_level: document.getElementById('cfg-thinking-level').value,
       activation_mode: document.getElementById('cfg-activation-mode').value,
       speech_rate: Number(document.getElementById('cfg-speech-rate').value),
+      economy_mode: document.getElementById('cfg-economy-mode').checked,
+      noise_gate: document.getElementById('cfg-noise-gate').checked,
     },
     providers: {
       primary_brain: document.getElementById('cfg-primary-brain').value,

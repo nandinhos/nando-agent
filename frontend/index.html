@@ -53,6 +53,11 @@
         <div class="metric"><span>Turnos na Sessão</span><b id="tel-turns">0</b></div>
         <div class="metric"><span>Conexões Locais</span><b id="tel-conns" style="color:var(--s-ok)">0/0</b></div>
 
+        <div class="metric"><span>Sessão Live</span><b id="tel-live-state">SOB DEMANDA</b></div>
+        <div class="metric"><span>Tokens Sessão (In/Out)</span><b id="tel-tokens-session">0 / 0</b></div>
+        <div class="metric"><span>Cache / Hoje</span><b id="tel-tokens-today">0 · 0</b></div>
+        <div class="metric"><span>Solicitações Hoje</span><b id="tel-requests-today">0 req</b></div>
+
         <div class="chips" id="tel-chips"></div>
       </div>
     </section>
@@ -343,6 +348,16 @@
           </div>
           <div class="field" style="justify-content:flex-end">
             <button type="button" class="hud-btn" id="btn-test-voice">TESTAR VOZ</button>
+          </div>
+          <div class="field" style="grid-column:1/-1;gap:8px">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="cfg-economy-mode" checked>
+              MODO ECONÔMICO LIVE (COMPRESSÃO 12K/4K + AUTO-SLEEP 90S)
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="cfg-noise-gate" checked>
+              NOISE GATE RMS LOCAL (ZERAR ENVIO EM SILÊNCIO)
+            </label>
           </div>
         </div>
 

@@ -8,6 +8,7 @@ import binascii
 import json
 import re
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -66,8 +67,32 @@ class JarvisSessionEngine:
         self._live_session: Any = None
         self._live_task: asyncio.Task[None] | None = None
         self._live_stop = asyncio.Event()
+        self._live_ready = asyncio.Event()
+        self._live_session_id: str | None = None
+        self._last_activity_ts: float = 0.0
+        self._watchdog_task: asyncio.Task[None] | None = None
         self._resumption_handle: str | None = None
+        self.session_tokens: dict[str, int] = {
+            "prompt_tokens": 0,
+            "cached_tokens": 0,
+            "response_tokens": 0,
+            "thoughts_tokens": 0,
+            "total_tokens": 0,
+            "turns": 0,
+        }
         self._active_engine = self._resolve_engine_name()
+
+    def get_usage_snapshot(self) -> dict[str, Any]:
+        """Retorna telemetria real de tokens da sessão atual + acumulado SQLite."""
+        voice_cfg = self.db.get_all_settings().get("voice", {})
+        return {
+            "live_connected": self._live_session is not None,
+            "economy_mode": bool(voice_cfg.get("economy_mode", True)),
+            "noise_gate": bool(voice_cfg.get("noise_gate", True)),
+            "idle_sleep_seconds": int(voice_cfg.get("idle_sleep_seconds", 90)),
+            "session": dict(self.session_tokens),
+            **self.db.get_token_usage_summary(),
+        }
 
     def _resolve_engine_name(self) -> str:
         settings = self.db.get_all_settings()
@@ -323,10 +348,13 @@ class JarvisSessionEngine:
             and hasattr(genai_types, "ContextWindowCompressionConfig")
             and hasattr(genai_types, "SlidingWindow")
         ):
+            economy_mode = bool(voice_cfg.get("economy_mode", True))
+            trigger_tok = 12000 if economy_mode else 25000
+            target_tok = 4000 if economy_mode else 8000
             cfg_kwargs["context_window_compression"] = (
                 genai_types.ContextWindowCompressionConfig(
-                    trigger_tokens=25000,
-                    sliding_window=genai_types.SlidingWindow(target_tokens=8000),
+                    trigger_tokens=trigger_tok,
+                    sliding_window=genai_types.SlidingWindow(target_tokens=target_tok),
                 )
             )
         if "session_resumption" in fields and hasattr(
@@ -341,7 +369,7 @@ class JarvisSessionEngine:
     # ===== Sessão Gemini 4 Live =====
 
     async def start_live_session(self) -> bool:
-        """Inicia conexão persistente com Gemini 4 Live (v1beta) se houver chave."""
+        """Inicia conexão persistente com Gemini 4 Live (v1beta) sob demanda."""
         if self._live_task and not self._live_task.done():
             return True
 
@@ -351,13 +379,71 @@ class JarvisSessionEngine:
             return False
 
         self._live_stop.clear()
+        self._live_ready.clear()
         self._active_engine = "gemini-4-live"
+        self._live_session_id = uuid.uuid4().hex[:12]
+        self._last_activity_ts = time.monotonic()
+        self.session_tokens = {
+            "prompt_tokens": 0,
+            "cached_tokens": 0,
+            "response_tokens": 0,
+            "thoughts_tokens": 0,
+            "total_tokens": 0,
+            "turns": 0,
+        }
         self._live_task = asyncio.create_task(self._run_live_loop(api_key))
+        self._watchdog_task = asyncio.create_task(self._idle_watchdog())
         return True
+
+    async def ensure_live_session(self, timeout: float = 5.0) -> bool:
+        """Garante conexão Live ativa sob demanda antes de enviar áudio ou texto."""
+        if self._live_session is not None:
+            return True
+        started = await self.start_live_session()
+        if not started:
+            return False
+        try:
+            await asyncio.wait_for(self._live_ready.wait(), timeout=timeout)
+            return self._live_session is not None
+        except asyncio.TimeoutError:
+            return False
+
+    async def _idle_watchdog(self) -> None:
+        """Encerra sessão Live ociosa para economizar tokens e evitar timeout 1008."""
+        try:
+            while not self._live_stop.is_set():
+                await asyncio.sleep(10.0)
+                if self._live_session is None:
+                    continue
+                voice_cfg = self.db.get_all_settings().get("voice", {})
+                if not voice_cfg.get("economy_mode", True):
+                    continue
+                idle_limit = int(voice_cfg.get("idle_sleep_seconds", 90))
+                if idle_limit <= 0:
+                    continue
+                if (time.monotonic() - self._last_activity_ts) >= idle_limit:
+                    self.db.log_activity(
+                        "live",
+                        "idle",
+                        f"Sessão Live pausada por economia após {idle_limit}s sem atividade.",
+                    )
+                    await self.stop_live_session()
+                    return
+        except asyncio.CancelledError:
+            return
 
     async def stop_live_session(self) -> None:
         self._live_stop.set()
-        if self._live_task and not self._live_task.done():
+        self._live_ready.clear()
+        current = asyncio.current_task()
+        if self._watchdog_task and self._watchdog_task is not current and not self._watchdog_task.done():
+            self._watchdog_task.cancel()
+            try:
+                await self._watchdog_task
+            except asyncio.CancelledError:
+                pass
+        self._watchdog_task = None
+        if self._live_task and self._live_task is not current and not self._live_task.done():
             self._live_task.cancel()
             try:
                 await self._live_task
@@ -366,6 +452,14 @@ class JarvisSessionEngine:
         self._live_task = None
         self._live_session = None
         self._resumption_handle = None
+        await self.emit_event(
+            {
+                "type": "live.status",
+                "connected": False,
+                "active_engine": self._active_engine,
+                "token_usage": self.get_usage_snapshot(),
+            }
+        )
 
     async def push_context_update(self) -> None:
         """Atualiza system_instruction mid-session quando regras/personalidade mudam."""
@@ -392,8 +486,18 @@ class JarvisSessionEngine:
                 reconnect_requested = False
                 async with client.aio.live.connect(model=LIVE_MODEL, config=config) as session:
                     self._live_session = session
+                    self._live_ready.set()
+                    self._last_activity_ts = time.monotonic()
                     await self.emit_event(
                         {"type": "engine.changed", "active_engine": "gemini-4-live"}
+                    )
+                    await self.emit_event(
+                        {
+                            "type": "live.status",
+                            "connected": True,
+                            "active_engine": "gemini-4-live",
+                            "token_usage": self.get_usage_snapshot(),
+                        }
                     )
                     while not self._live_stop.is_set():
                         had_message = False
@@ -424,8 +528,52 @@ class JarvisSessionEngine:
             )
         finally:
             self._live_session = None
+            self._live_ready.clear()
+            await self.emit_event(
+                {
+                    "type": "live.status",
+                    "connected": False,
+                    "active_engine": self._active_engine,
+                    "token_usage": self.get_usage_snapshot(),
+                }
+            )
 
     async def _handle_live_message(self, session: Any, message: Any) -> bool:
+        self._last_activity_ts = time.monotonic()
+
+        usage = getattr(message, "usage_metadata", None)
+        if usage is not None:
+            p_tok = int(getattr(usage, "prompt_token_count", 0) or 0)
+            c_tok = int(getattr(usage, "cached_content_token_count", 0) or 0)
+            r_tok = int(getattr(usage, "response_token_count", 0) or 0)
+            th_tok = int(getattr(usage, "thoughts_token_count", 0) or 0)
+            tot_tok = int(getattr(usage, "total_token_count", 0) or (p_tok + r_tok + th_tok))
+            if tot_tok > 0 or p_tok > 0 or r_tok > 0:
+                self.session_tokens["prompt_tokens"] += p_tok
+                self.session_tokens["cached_tokens"] += c_tok
+                self.session_tokens["response_tokens"] += r_tok
+                self.session_tokens["thoughts_tokens"] += th_tok
+                self.session_tokens["total_tokens"] += tot_tok
+                self.session_tokens["turns"] += 1
+                sid = self._live_session_id or uuid.uuid4().hex[:12]
+                self._live_session_id = sid
+                self.db.upsert_token_session(
+                    sid,
+                    LIVE_MODEL,
+                    prompt_tokens=self.session_tokens["prompt_tokens"],
+                    cached_tokens=self.session_tokens["cached_tokens"],
+                    response_tokens=self.session_tokens["response_tokens"],
+                    thoughts_tokens=self.session_tokens["thoughts_tokens"],
+                    total_tokens=self.session_tokens["total_tokens"],
+                    turns=self.session_tokens["turns"],
+                )
+                await self.emit_event(
+                    {
+                        "type": "usage.updated",
+                        "token_usage": self.get_usage_snapshot(),
+                    }
+                )
+
         resumption_update = getattr(message, "session_resumption_update", None)
         if resumption_update:
             new_handle = getattr(resumption_update, "new_handle", None)
@@ -506,8 +654,12 @@ class JarvisSessionEngine:
     # ===== Entradas do Cliente =====
 
     async def handle_audio_chunk(self, b64_pcm16: str) -> None:
+        self._last_activity_ts = time.monotonic()
         if self._live_session is None:
-            return
+            if self._active_engine != "gemini-4-live":
+                return
+            if not await self.ensure_live_session():
+                return
         try:
             raw = base64.b64decode(b64_pcm16, validate=True)
         except (binascii.Error, ValueError):
@@ -517,6 +669,7 @@ class JarvisSessionEngine:
         )
 
     async def handle_audio_end(self) -> None:
+        self._last_activity_ts = time.monotonic()
         if self._live_session is None:
             return
         await self._live_session.send_realtime_input(audio_stream_end=True)
@@ -565,11 +718,15 @@ class JarvisSessionEngine:
             await self.emit_event({"type": "learning.batch", **learned})
             await self.push_context_update()
 
-        # 2. Se Gemini Live estiver conectado e ativo, encaminha direto pela sessão Live
-        if self._live_session is not None and self._active_engine == "gemini-4-live":
-            await self._live_session.send_realtime_input(text=cleaned)
-            self.last_latency_ms = int((time.perf_counter() - started) * 1000)
-            return
+        # 2. Se Gemini Live estiver ativo, conecta sob demanda e encaminha pela sessão Live
+        self._last_activity_ts = time.monotonic()
+        if self._active_engine == "gemini-4-live":
+            if self._live_session is None:
+                await self.ensure_live_session()
+            if self._live_session is not None:
+                await self._live_session.send_realtime_input(text=cleaned)
+                self.last_latency_ms = int((time.perf_counter() - started) * 1000)
+                return
 
         # 3. Camada Determinística de Intenções (HUD, Memória, Aparência, Dev, Aprovação)
         det_reply = await self._try_deterministic_intent(cleaned, learned)
