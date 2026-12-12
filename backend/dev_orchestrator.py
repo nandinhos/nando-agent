@@ -209,7 +209,14 @@ class DevOrchestrator:
     ) -> dict[str, Any]:
         """Cria tarefa dev; bloqueia se risco crítico ou inicia execução em background."""
         ws = validate_workspace_path(workspace_path)
-        cli = (agent_cli or "shell").lower().strip()
+        providers_cfg = self.db.get_all_settings().get("providers", {})
+        cli = (agent_cli or "").lower().strip()
+        if not cli or cli == "same":
+            cli = str(providers_cfg.get("dev_provider", "gemini-cli")).lower().strip()
+        if cli == "gemini":
+            cli = "gemini-cli"
+        if not model:
+            model = str(providers_cfg.get("provider_models", {}).get(cli, "") or "")
         risk = classify_risk(cli, command_or_prompt)
 
         bin_lookup = "gemini" if cli == "gemini-cli" else cli
@@ -367,6 +374,11 @@ class DevOrchestrator:
                 exit_code = await proc.wait()
                 final_status = "done" if exit_code == 0 else "failed"
                 final_stage = 5 if exit_code == 0 else 4
+                end_line = f"\n[Tarefa #{task_id} finalizada: {final_status} (exit={exit_code})]\n"
+                collected.append(end_line)
+                await self._emit(
+                    {"type": "dev.terminal_chunk", "task_id": task_id, "chunk": end_line}
+                )
                 output_text = "".join(collected)
                 updated = self.db.update_dev_task(
                     task_id,
@@ -389,7 +401,12 @@ class DevOrchestrator:
                         os.killpg(proc.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
-                output_text = "".join(collected) + f"\n[Timeout após {timeout_seconds}s]"
+                end_line = f"\n[Tarefa #{task_id} encerrada: Timeout após {timeout_seconds}s]\n"
+                collected.append(end_line)
+                await self._emit(
+                    {"type": "dev.terminal_chunk", "task_id": task_id, "chunk": end_line}
+                )
+                output_text = "".join(collected)
                 updated = self.db.update_dev_task(
                     task_id,
                     status="failed",
@@ -397,6 +414,11 @@ class DevOrchestrator:
                     exit_code=-9,
                     output_tail=output_text,
                     finished=True,
+                )
+                self.db.log_activity(
+                    "dev",
+                    "alert",
+                    f"Tarefa #{task_id} encerrada por timeout ({timeout_seconds}s).",
                 )
                 await self._emit({"type": "dev.task_updated", "task": updated})
             except asyncio.CancelledError:
@@ -407,7 +429,12 @@ class DevOrchestrator:
                         pass
                 raise
             except Exception as exc:
-                output_text = "".join(collected) + f"\n[Erro: {exc}]"
+                end_line = f"\n[Tarefa #{task_id} erro: {exc}]\n"
+                collected.append(end_line)
+                await self._emit(
+                    {"type": "dev.terminal_chunk", "task_id": task_id, "chunk": end_line}
+                )
+                output_text = "".join(collected)
                 updated = self.db.update_dev_task(
                     task_id,
                     status="failed",

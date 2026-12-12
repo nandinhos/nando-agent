@@ -384,6 +384,41 @@ def test_gemini_key_swap_and_remove_flow(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
 
+def test_gemini_key_format_validation_blocks_env_injection(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    env_file = tmp_path / ".env"
+    app = create_app(db_path=tmp_path / "jarvis.db", env_path=env_file)
+
+    with TestClient(app) as client:
+        invalid_keys = [
+            "AIzaSyValidLooking1234567890\nMALICIOUS=1",
+            "AIzaSy Espaco 1234567890123456",
+            'AIzaSy"aspas"1234567890123456',
+            "curta",
+            "A" * 600,
+        ]
+        for bad in invalid_keys:
+            resp = client.patch(
+                "/api/config",
+                json={"appearance": {"theme_preset": "mark-gold"}, "gemini_api_key": bad},
+            )
+            assert resp.status_code == 400
+            assert "GEMINI_API_KEY" in resp.json()["detail"]
+
+        assert not env_file.exists() or "MALICIOUS" not in env_file.read_text(encoding="utf-8")
+        cfg = client.get("/api/config").json()
+        assert cfg["has_gemini_key"] is False
+        assert cfg["settings"]["appearance"]["theme_preset"] != "mark-gold"
+
+        aq_key = "AQ.Ab8RN6LnovoFormato-chave_teste.1234567890"
+        ok = client.patch("/api/config", json={"gemini_api_key": f"  {aq_key}  "})
+        assert ok.status_code == 200
+        assert ok.json()["has_gemini_key"] is True
+        assert f"GEMINI_API_KEY={aq_key}\n" in env_file.read_text(encoding="utf-8")
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+
 def test_nan_branding_default_and_migration(tmp_path: Path) -> None:
     import json
     import sqlite3
@@ -448,4 +483,58 @@ async def test_token_usage_recording_and_usage_endpoint(tmp_path: Path, monkeypa
 
         tel = client.get("/api/telemetry").json()
         assert tel["token_usage"]["today"]["total_tokens"] == 1550
+
+
+async def test_claude_permission_mode_and_imperative_dev_prompt(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from backend import providers as providers_mod
+    from backend.dev_orchestrator import DevOrchestrator
+    from backend.db import JarvisDB
+
+    monkeypatch.setattr(providers_mod, "discover_binary", lambda name: f"/usr/bin/{name}")
+
+    argv_edit, _ = providers_mod.build_provider_argv_and_env(
+        "claude", "corrija o bug", allow_edits=True
+    )
+    assert "--permission-mode" in argv_edit
+    assert argv_edit[argv_edit.index("--permission-mode") + 1] == "acceptEdits"
+
+    argv_plan, _ = providers_mod.build_provider_argv_and_env(
+        "claude", "analise o bug", allow_edits=False
+    )
+    assert argv_plan[argv_plan.index("--permission-mode") + 1] == "plan"
+
+    argv_gem, _ = providers_mod.build_provider_argv_and_env("gemini", "oi")
+    assert argv_gem[0].endswith("gemini")
+
+    db = JarvisDB(db_path=tmp_path / "jarvis.db")
+    prompt_sys = build_system_instruction(db)
+    assert "CHAME IMEDIATAMENTE a ferramenta `dispatch_dev_task`" in prompt_sys
+    assert ".venv" in prompt_sys
+
+    events: list[dict] = []
+
+    async def emit(ev: dict) -> None:
+        events.append(ev)
+
+    orch = DevOrchestrator(db=db, emit_event=emit)
+    task = await orch.dispatch(
+        title="Echo rápido",
+        agent_cli="shell",
+        command_or_prompt="echo ok",
+        workspace_path=str(tmp_path),
+    )
+    import asyncio
+
+    for _ in range(30):
+        cur = db.get_dev_task(task["id"])
+        if cur and cur["status"] in {"done", "failed"}:
+            break
+        await asyncio.sleep(0.05)
+
+    assert any(
+        e.get("type") == "dev.terminal_chunk" and "finalizada: done (exit=0)" in e.get("chunk", "")
+        for e in events
+    )
 

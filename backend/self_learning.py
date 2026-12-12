@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from backend.config import BASE_DIR
 from backend.db import JarvisDB
 
 ARCHETYPE_PROMPTS: dict[str, str] = {
@@ -81,6 +82,7 @@ def build_system_instruction(db: JarvisDB, query_hint: str = "") -> str:
     )
     humor_level = int(p.get("humor_level", 35))
     custom_directives = (p.get("custom_directives") or "").strip()
+    dev_provider = settings.get("providers", {}).get("dev_provider", "gemini-cli")
 
     rules = db.list_learned_rules(active_only=True)[:15]
     memories = (
@@ -98,8 +100,14 @@ def build_system_instruction(db: JarvisDB, query_hint: str = "") -> str:
         "Capacidades do HUD:",
         "- Você pode alternar a tela única entre os modos: orbital, vision, dev, memory.",
         "- Você pode enxergar frames de câmera/tela quando enviados e comentar com precisão.",
-        "- Você pode salvar memórias, aprender regras permanentes e despachar tarefas para os agentes locais (agy, claude, codex, shell).",
+        "- Você pode salvar memórias, aprender regras permanentes e despachar tarefas para os agentes locais (gemini-cli, agy, claude, codex, opencode, shell).",
         "- Ações destrutivas ou críticas exigem confirmação explícita do usuário no Gate de Segurança.",
+        "",
+        "Regras de Execução de Ferramentas (OBRIGATÓRIO):",
+        "- Sempre que o usuário pedir para implementar, corrigir, criar, testar, buscar no código ou executar comandos, CHAME IMEDIATAMENTE a ferramenta `dispatch_dev_task`. NUNCA apenas responda dizendo que vai implementar sem invocar `dispatch_dev_task`.",
+        f"- Use `agent_cli`='{dev_provider}' para tarefas de código/edição (ou `shell` apenas para comandos rápidos de leitura) e `workspace_path`='{BASE_DIR}' quando não informado.",
+        "- Só confirme ao usuário que a tarefa foi iniciada citando o `#ID` real retornado por `dispatch_dev_task`.",
+        "- Em comandos de busca via `shell`, prefira `git grep` ou `rg`, ou exclua obrigatoriamente `.venv`, `node_modules`, `.git`, `data` e `__pycache__`.",
         "",
         "Formato de fala: suas respostas são lidas em voz alta. Nunca use markdown nem símbolos de formatação (asteriscos, sublinhados, hashtags, crases, listas com hífen); escreva em prosa natural e falável.",
     ]

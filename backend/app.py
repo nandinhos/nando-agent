@@ -21,6 +21,7 @@ from backend.config import (
     load_gemini_api_key,
     mask_secret,
     save_env_gemini_key,
+    validate_gemini_api_key,
 )
 from backend.db import JarvisDB
 from backend.dev_orchestrator import DevOrchestrator, list_workspaces
@@ -153,6 +154,13 @@ def create_app(
 
     @app.patch("/api/config")
     async def patch_config(payload: ConfigPatchPayload) -> dict[str, Any]:
+        key_changed = payload.gemini_api_key is not None
+        cleaned_key = (payload.gemini_api_key or "").strip() if key_changed else ""
+        if key_changed:
+            key_err = validate_gemini_api_key(cleaned_key)
+            if key_err:
+                raise HTTPException(status_code=400, detail=key_err)
+
         if payload.appearance is not None:
             db.update_settings_section("appearance", payload.appearance)
         if payload.personality is not None:
@@ -162,9 +170,7 @@ def create_app(
         if payload.providers is not None:
             db.update_settings_section("providers", payload.providers)
 
-        key_changed = payload.gemini_api_key is not None
         if key_changed:
-            cleaned_key = (payload.gemini_api_key or "").strip()
             save_env_gemini_key(cleaned_key, env_path=resolved_env_path)
             if cleaned_key:
                 db.log_activity("security", "ok", "Credencial GEMINI_API_KEY atualizada com permissão 0600.")

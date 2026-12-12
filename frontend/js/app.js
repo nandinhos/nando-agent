@@ -85,6 +85,8 @@ let pendingApprovalTaskId = null;
 let visionAuthorized = false;
 let pendingVisionSource = 'screen';
 let pendingUploadFile = null;
+let activeTerminalTaskId = null;
+const TERM_PLACEHOLDER = '$ Aguardando despacho de tarefa...';
 
 const audio = new JarvisAudio({
   onLevel: (v) => coreEl.style.setProperty('--level', v.toFixed(3)),
@@ -366,6 +368,7 @@ function renderKanban(tasks) {
     card.append(titleEl, metaEl);
 
     card.addEventListener('click', () => {
+      activeTerminalTaskId = t.id;
       const term = document.getElementById('dev-terminal');
       term.textContent = t.output_tail || `$ Tarefa #${t.id} (${t.status}) sem saída registrada.`;
       term.scrollTop = term.scrollHeight;
@@ -671,7 +674,18 @@ function connectWs() {
         break;
       case 'dev.terminal_chunk': {
         const term = document.getElementById('dev-terminal');
-        term.textContent += msg.chunk;
+        if (term.textContent.trim() === TERM_PLACEHOLDER) {
+          term.textContent = '';
+        }
+        if (msg.task_id != null && msg.task_id !== activeTerminalTaskId) {
+          activeTerminalTaskId = msg.task_id;
+          const prefix = term.textContent ? '\n' : '';
+          term.textContent += `${prefix}─── [Tarefa #${msg.task_id}] ───\n`;
+        }
+        term.textContent += msg.chunk || '';
+        if (term.textContent.length > 32000) {
+          term.textContent = term.textContent.slice(-32000);
+        }
         term.scrollTop = term.scrollHeight;
         break;
       }
@@ -709,16 +723,19 @@ document.getElementById('command-form').addEventListener('submit', (e) => {
   input.value = '';
 });
 
-document.getElementById('btn-mic').addEventListener('click', async (e) => {
+document.getElementById('btn-mic').addEventListener('click', async () => {
+  const micBtn = document.getElementById('btn-mic');
   try {
     const active = await audio.toggleMic();
-    e.currentTarget.setAttribute('aria-pressed', String(active));
-    e.currentTarget.textContent = active ? 'MIC ON' : 'MIC OFF';
+    micBtn.setAttribute('aria-pressed', String(active));
+    micBtn.textContent = active ? 'MIC ON' : 'MIC OFF';
     setCoreState(active ? 'ouvindo' : 'ocioso');
     if (active && audio.activeEngine === 'gemini-4-live') {
       sendWs({ type: 'live.connect' });
     }
   } catch (err) {
+    micBtn.setAttribute('aria-pressed', String(audio.micActive));
+    micBtn.textContent = audio.micActive ? 'MIC ON' : 'MIC OFF';
     appendTranscript('agent', `Erro no microfone: ${err.message}`);
   }
 });
@@ -950,6 +967,7 @@ document.getElementById('dev-dispatch-form').addEventListener('submit', async (e
 });
 
 document.getElementById('dev-clear-term').addEventListener('click', () => {
+  activeTerminalTaskId = null;
   document.getElementById('dev-terminal').textContent = '';
 });
 

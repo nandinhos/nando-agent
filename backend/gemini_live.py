@@ -163,14 +163,36 @@ class JarvisSessionEngine:
             return {"ok": True, "rule": rule}
 
         if name == "dispatch_dev_task":
+            prompt_or_cmd = str(args.get("command_or_prompt", "")).strip()
+            if not prompt_or_cmd:
+                return {"ok": False, "error": "command_or_prompt é obrigatório."}
+            providers_cfg = self.db.get_all_settings().get("providers", {})
+            cli = str(args.get("agent_cli", "")).lower().strip()
+            if not cli or cli == "same":
+                cli = str(providers_cfg.get("dev_provider", "gemini-cli"))
+            if cli == "gemini":
+                cli = "gemini-cli"
             task = await self.orchestrator.dispatch(
-                title=str(args.get("title", "Tarefa via voz")),
-                agent_cli=str(args.get("agent_cli", "shell")),
-                command_or_prompt=str(args.get("command_or_prompt", "")),
+                title=str(args.get("title", f"{cli}: {prompt_or_cmd[:36]}")),
+                agent_cli=cli,
+                command_or_prompt=prompt_or_cmd,
                 workspace_path=args.get("workspace_path"),
             )
             await self.emit_event({"type": "hud.mode", "mode": "dev"})
-            return {"ok": True, "task": task}
+            status_msg = (
+                f"Tarefa #{task['id']} classificada como crítica e aguarda aprovação no Gate."
+                if task.get("status") == "pending_approval"
+                else f"Tarefa #{task['id']} iniciada no Dev War Room via {task['agent_cli']}."
+            )
+            return {
+                "ok": True,
+                "task_id": task["id"],
+                "status": task.get("status"),
+                "agent_cli": task.get("agent_cli"),
+                "workspace_path": task.get("workspace_path"),
+                "message": status_msg,
+                "task": task,
+            }
 
         if name == "inspect_workspace_status":
             ws = validate_workspace_path(args.get("workspace_path"))
@@ -269,12 +291,19 @@ class JarvisSessionEngine:
             ),
             decl(
                 "dispatch_dev_task",
-                "Executa tarefa de desenvolvimento via CLI local (agy, claude, codex ou shell).",
+                (
+                    "OBRIGATÓRIO chamar imediatamente sempre que o usuário pedir para implementar, "
+                    "corrigir, criar, refatorar, testar, buscar no código ou rodar comandos. "
+                    "Em buscas shell, nunca varrer .venv, node_modules, .git ou data."
+                ),
                 {
                     "title": {"type": "STRING", "description": "Título curto da tarefa."},
-                    "agent_cli": {"type": "STRING", "description": "agy, claude, codex ou shell."},
-                    "command_or_prompt": {"type": "STRING", "description": "Prompt ou comando."},
-                    "workspace_path": {"type": "STRING", "description": "Caminho do projeto."},
+                    "agent_cli": {
+                        "type": "STRING",
+                        "description": "gemini-cli, agy, claude, codex, opencode ou shell.",
+                    },
+                    "command_or_prompt": {"type": "STRING", "description": "Prompt ou comando completo."},
+                    "workspace_path": {"type": "STRING", "description": "Caminho do projeto alvo."},
                 },
                 ["title", "agent_cli", "command_or_prompt"],
             ),

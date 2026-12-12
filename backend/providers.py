@@ -248,6 +248,8 @@ def build_provider_argv_and_env(
 ) -> tuple[list[str], dict[str, str]]:
     """Constrói argv não-interativo e env com PATH isolado para o conector."""
     pid = provider_id.lower().strip()
+    if pid == "gemini":
+        pid = "gemini-cli"
     ws = workspace_path or BASE_DIR
     env = os.environ.copy()
 
@@ -290,7 +292,13 @@ def build_provider_argv_and_env(
         if not binary:
             raise FileNotFoundError("Binário 'claude' não encontrado no sistema.")
         env["PATH"] = f"{Path(binary).parent}:{env.get('PATH', '')}"
-        argv = [binary, "-p", img_ref]
+        argv = [
+            binary,
+            "-p",
+            img_ref,
+            "--permission-mode",
+            "acceptEdits" if allow_edits else "plan",
+        ]
         if model:
             argv.extend(["--model", model])
         if system_instruction:
@@ -402,6 +410,8 @@ async def run_provider_prompt(
 ) -> dict[str, Any]:
     """Executa prompt não-interativo no conector especificado com proteção de processo."""
     pid = provider_id.lower().strip()
+    if pid == "gemini":
+        pid = "gemini-cli"
     if pid == "ollama":
         return await _run_ollama_prompt(
             prompt,

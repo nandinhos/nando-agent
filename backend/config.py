@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -108,8 +109,28 @@ def load_gemini_api_key(env_path: Path = DEFAULT_ENV_PATH) -> str:
     return file_vars.get("GEMINI_API_KEY", "").strip()
 
 
+GEMINI_KEY_PATTERN = re.compile(r"[A-Za-z0-9._-]{20,512}")
+
+
+def validate_gemini_api_key(api_key: str) -> str | None:
+    """Retorna mensagem de erro se a chave não-vazia for inválida, ou None se aceitável.
+
+    Não fixa prefixo (AIza... ou AQ....): só aceita o charset que não corrompe o .env.
+    """
+    cleaned = api_key.strip()
+    if not cleaned or GEMINI_KEY_PATTERN.fullmatch(cleaned):
+        return None
+    return (
+        "GEMINI_API_KEY inválida: use apenas letras, dígitos, '.', '-' ou '_' "
+        "(20 a 512 caracteres, sem espaços ou quebras de linha)."
+    )
+
+
 def save_env_gemini_key(api_key: str, env_path: Path = DEFAULT_ENV_PATH) -> None:
     """Grava ou atualiza GEMINI_API_KEY em .env garantindo permissão 0o600."""
+    error = validate_gemini_api_key(api_key)
+    if error:
+        raise ValueError(error)
     cleaned = api_key.strip()
     env_path.parent.mkdir(parents=True, exist_ok=True)
 
