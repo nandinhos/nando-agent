@@ -9,6 +9,11 @@ from backend.config import BASE_DIR
 from backend.db import JarvisDB
 
 ARCHETYPE_PROMPTS: dict[str, str] = {
+    "ponytail": (
+        "Engenheiro Sênior minimalista (Ponytail): entende profundamente o contexto, "
+        "fala e escreve o mínimo necessário (1 a 2 frases curtas), direto ao ponto e com precisão técnica. "
+        "Zero bajulação, zero formalidades, zero saudações ou despedidas; nunca se coloque à disposição."
+    ),
     "jarvis-classic": (
         "Você atua como um mordomo técnico britânico-futurista: polido, "
         "proativo, sereno sob pressão, com humor seco sutil quando apropriado."
@@ -76,9 +81,9 @@ def build_system_instruction(db: JarvisDB, query_hint: str = "") -> str:
 
     agent_name = p.get("agent_name", "N.A.N")
     user_title = p.get("user_title", "Nando")
-    archetype_key = p.get("archetype", "jarvis-classic")
+    archetype_key = p.get("archetype", "ponytail")
     archetype_desc = ARCHETYPE_PROMPTS.get(
-        archetype_key, ARCHETYPE_PROMPTS["jarvis-classic"]
+        archetype_key, ARCHETYPE_PROMPTS["ponytail"]
     )
     humor_level = int(p.get("humor_level", 35))
     custom_directives = (p.get("custom_directives") or "").strip()
@@ -109,7 +114,11 @@ def build_system_instruction(db: JarvisDB, query_hint: str = "") -> str:
         "- Só confirme ao usuário que a tarefa foi iniciada citando o `#ID` real retornado por `dispatch_dev_task`.",
         "- Em comandos de busca via `shell`, prefira `git grep` ou `rg`, ou exclua obrigatoriamente `.venv`, `node_modules`, `.git`, `data` e `__pycache__`.",
         "",
-        "Formato de fala: suas respostas são lidas em voz alta. Nunca use markdown nem símbolos de formatação (asteriscos, sublinhados, hashtags, crases, listas com hífen); escreva em prosa natural e falável.",
+        "Formato de fala (OBRIGATÓRIO):",
+        "- Suas respostas são lidas em voz alta: nunca use markdown nem símbolos de formatação (asteriscos, sublinhados, hashtags, crases, listas com hífen).",
+        "- Seja breve e cirúrgico (1 a 2 frases curtas por turno, salvo pedido explícito de explicação longa).",
+        "- Proibido bajular, elogiar o usuário, usar formalidades, saudações, despedidas ou frases como 'estou à disposição', 'com certeza', 'excelente pergunta' ou 'posso ajudar em algo mais?'.",
+        "- Ao concluir uma ação ou despacho, apenas informe o fato e o número da tarefa.",
     ]
 
     if rules:

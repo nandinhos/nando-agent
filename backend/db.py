@@ -145,12 +145,24 @@ class JarvisDB:
                 elif section == "personality":
                     try:
                         stored = json.loads(row["value_json"])
-                        if isinstance(stored, dict) and stored.get("agent_name") == "J.A.R.V.I.S":
-                            stored["agent_name"] = "N.A.N"
-                            conn.execute(
-                                "UPDATE settings SET value_json = ?, updated_at = ? WHERE key = ?",
-                                (json.dumps(stored, ensure_ascii=False), now, section),
-                            )
+                        if isinstance(stored, dict):
+                            changed = False
+                            if stored.get("agent_name") == "J.A.R.V.I.S":
+                                stored["agent_name"] = "N.A.N"
+                                changed = True
+                            if stored.get("archetype") == "jarvis-classic":
+                                stored["archetype"] = "ponytail"
+                                changed = True
+                            if stored.get("custom_directives") == (
+                                "Responda sempre em Português do Brasil com precisão técnica e elegância."
+                            ):
+                                stored["custom_directives"] = payload["custom_directives"]
+                                changed = True
+                            if changed:
+                                conn.execute(
+                                    "UPDATE settings SET value_json = ?, updated_at = ? WHERE key = ?",
+                                    (json.dumps(stored, ensure_ascii=False), now, section),
+                                )
                     except json.JSONDecodeError:
                         pass
                 elif section == "voice":

@@ -423,13 +423,17 @@ def test_nan_branding_default_and_migration(tmp_path: Path) -> None:
     import json
     import sqlite3
 
-    # 1. Banco novo inicia com N.A.N e wake_word nan
     app_new = create_app(db_path=tmp_path / "new.db", env_path=tmp_path / ".env")
     cfg_new = app_new.state.db.get_all_settings()
     assert cfg_new["personality"]["agent_name"] == "N.A.N"
+    assert cfg_new["personality"]["archetype"] == "ponytail"
     assert cfg_new["voice"]["wake_word"] == "nan"
 
-    # 2. Banco legado com J.A.R.V.I.S e jarvis migra suavemente para N.A.R.V.I.S -> N.A.N e nan
+    prompt_new = build_system_instruction(app_new.state.db)
+    assert "Ponytail" in prompt_new
+    assert "Proibido bajular" in prompt_new
+
+    # 2. Banco legado com J.A.R.V.I.S e jarvis-classic migra suavemente para N.A.N e ponytail
     legacy_db = tmp_path / "legacy.db"
     from backend.db import JarvisDB
 
@@ -437,7 +441,7 @@ def test_nan_branding_default_and_migration(tmp_path: Path) -> None:
     with sqlite3.connect(legacy_db) as conn:
         conn.execute(
             "UPDATE settings SET value_json = ? WHERE key = 'personality'",
-            (json.dumps({"agent_name": "J.A.R.V.I.S", "user_title": "Nando"}),),
+            (json.dumps({"agent_name": "J.A.R.V.I.S", "user_title": "Nando", "archetype": "jarvis-classic"}),),
         )
         conn.execute(
             "UPDATE settings SET value_json = ? WHERE key = 'voice'",
@@ -447,6 +451,7 @@ def test_nan_branding_default_and_migration(tmp_path: Path) -> None:
     app_migrated = create_app(db_path=legacy_db, env_path=tmp_path / ".env2")
     cfg_migrated = app_migrated.state.db.get_all_settings()
     assert cfg_migrated["personality"]["agent_name"] == "N.A.N"
+    assert cfg_migrated["personality"]["archetype"] == "ponytail"
     assert cfg_migrated["voice"]["wake_word"] == "nan"
 
 
