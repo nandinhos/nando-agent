@@ -119,7 +119,7 @@ async def diagnose_screen_frame(
     providers_cfg = db.get_all_settings().get("providers", {})
     chosen_provider = provider_override or providers_cfg.get("vision_provider", "same")
     if chosen_provider == "same":
-        chosen_provider = providers_cfg.get("primary_brain", "gemini-cli")
+        chosen_provider = providers_cfg.get("primary_brain", "agy")
 
     prompt = (
         "Você é o Visual Dev & Layout Doctor do N.A.N. Analise a captura de tela anexada em Português do Brasil.\n"
@@ -168,12 +168,12 @@ async def fix_layout_from_screen(
     ws = validate_workspace_path(workspace_path)
     providers_cfg = db.get_all_settings().get("providers", {})
     chosen_provider = (
-        providers_cfg.get("dev_provider", "gemini-cli")
+        providers_cfg.get("dev_provider", "agy")
         if not provider_override or provider_override == "same"
         else provider_override
     )
     if chosen_provider in {"same", "ollama", "gemini-live-api"}:
-        chosen_provider = "gemini-cli"
+        chosen_provider = "agy"
 
     prompt = (
         "Inspecione a captura de tela anexada e corrija o erro de desenvolvimento ou problema de layout no projeto.\n"

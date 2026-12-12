@@ -128,11 +128,11 @@
           <select class="hud-select" id="vision-workspace-select" aria-label="Projeto alvo da análise visual"></select>
           <select class="hud-select" id="vision-provider-select" aria-label="Conector IA para visão">
             <option value="same">Provedor Oficial (Padrão)</option>
-            <option value="gemini-cli">Gemini CLI Oficial</option>
             <option value="agy">Antigravity (agy)</option>
             <option value="claude">Claude Code</option>
             <option value="codex">Codex CLI</option>
             <option value="opencode">OpenCode</option>
+            <option value="gemini-cli">Gemini CLI (Legado)</option>
           </select>
           <input type="text" class="hud-input" id="vision-hint-input" placeholder="Descreva o erro ou problema de layout (ex: barra superior sobreposta)...">
         </div>
@@ -164,12 +164,12 @@
         <div style="display:flex;gap:6px;align-items:center">
           <select class="hud-select" id="dev-workspace-select" aria-label="Projeto alvo"></select>
           <select class="hud-select" id="dev-cli-select" aria-label="Agente CLI">
-            <option value="gemini-cli">gemini-cli (Oficial)</option>
-            <option value="agy">agy (Antigravity)</option>
+            <option value="agy">agy (Antigravity · Principal)</option>
             <option value="claude">claude (Claude Code)</option>
             <option value="codex">codex (Codex)</option>
             <option value="opencode">opencode (OpenCode)</option>
             <option value="shell">shell</option>
+            <option value="gemini-cli">gemini-cli (Legado)</option>
           </select>
         </div>
       </div>
@@ -380,22 +380,22 @@
           <div class="field">
             <label for="cfg-primary-brain">CONECTOR OFICIAL PRINCIPAL</label>
             <select class="hud-select" id="cfg-primary-brain">
-              <option value="gemini-cli">Gemini CLI Oficial (Plano Principal)</option>
-              <option value="agy">Google Antigravity (agy)</option>
+              <option value="agy">Google Antigravity (agy · Principal)</option>
               <option value="claude">Claude Code</option>
               <option value="codex">OpenAI Codex CLI</option>
               <option value="opencode">OpenCode</option>
               <option value="ollama">Ollama Local</option>
+              <option value="gemini-cli">Gemini CLI (Legado)</option>
             </select>
           </div>
           <div class="field">
             <label for="cfg-dev-provider">CONECTOR PADRÃO PARA DEV/LAYOUT</label>
             <select class="hud-select" id="cfg-dev-provider">
-              <option value="gemini-cli">Gemini CLI Oficial</option>
-              <option value="agy">Antigravity (agy)</option>
+              <option value="agy">Antigravity (agy · Principal)</option>
               <option value="claude">Claude Code</option>
               <option value="codex">Codex CLI</option>
               <option value="opencode">OpenCode</option>
+              <option value="gemini-cli">Gemini CLI (Legado)</option>
             </select>
           </div>
           <div class="field">

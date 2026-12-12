@@ -3,10 +3,25 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 from backend.config import BASE_DIR
 from backend.db import JarvisDB
+
+
+def _detect_workspace_stack_hint(ws: Path) -> str:
+    """Identifica a stack real do workspace para evitar comandos errados (ex: npm sem package.json)."""
+    parts: list[str] = []
+    if (ws / "pyproject.toml").exists() or (ws / "requirements.txt").exists():
+        parts.append("Python/FastAPI (testes: `uv run pytest -v`)")
+    if (ws / "package.json").exists():
+        parts.append("Node.js (`npm`)")
+    elif (ws / "frontend" / "js").exists():
+        parts.append("Frontend Vanilla JS (`node --check frontend/js/*.js`; SEM package.json, NÃO use npm)")
+    if (ws / "composer.json").exists():
+        parts.append("PHP/Laravel (`php artisan` / `pest`)")
+    return " | ".join(parts) if parts else "Inspecionar arquivos do workspace antes de rodar build/teste."
 
 ARCHETYPE_PROMPTS: dict[str, str] = {
     "ponytail": (
@@ -87,7 +102,8 @@ def build_system_instruction(db: JarvisDB, query_hint: str = "") -> str:
     )
     humor_level = int(p.get("humor_level", 35))
     custom_directives = (p.get("custom_directives") or "").strip()
-    dev_provider = settings.get("providers", {}).get("dev_provider", "gemini-cli")
+    dev_provider = settings.get("providers", {}).get("dev_provider", "agy")
+    stack_hint = _detect_workspace_stack_hint(BASE_DIR)
 
     rules = db.list_learned_rules(active_only=True)[:15]
     memories = (
@@ -111,6 +127,7 @@ def build_system_instruction(db: JarvisDB, query_hint: str = "") -> str:
         "Regras de Execução de Ferramentas (OBRIGATÓRIO):",
         "- Sempre que o usuário pedir para implementar, corrigir, criar, testar, buscar no código ou executar comandos, CHAME IMEDIATAMENTE a ferramenta `dispatch_dev_task`. NUNCA apenas responda dizendo que vai implementar sem invocar `dispatch_dev_task`.",
         f"- Use `agent_cli`='{dev_provider}' para tarefas de código/edição (ou `shell` apenas para comandos rápidos de leitura) e `workspace_path`='{BASE_DIR}' quando não informado.",
+        f"- Stack real do projeto principal ({BASE_DIR.name}): {stack_hint}. NUNCA execute comandos de outra stack (ex.: `npm` se não houver `package.json`).",
         "- Só confirme ao usuário que a tarefa foi iniciada citando o `#ID` real retornado por `dispatch_dev_task`.",
         "- Em comandos de busca via `shell`, prefira `git grep` ou `rg`, ou exclua obrigatoriamente `.venv`, `node_modules`, `.git`, `data` e `__pycache__`.",
         "",

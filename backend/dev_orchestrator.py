@@ -212,7 +212,7 @@ class DevOrchestrator:
         providers_cfg = self.db.get_all_settings().get("providers", {})
         cli = (agent_cli or "").lower().strip()
         if not cli or cli == "same":
-            cli = str(providers_cfg.get("dev_provider", "gemini-cli")).lower().strip()
+            cli = str(providers_cfg.get("dev_provider", "agy")).lower().strip()
         if cli == "gemini":
             cli = "gemini-cli"
         if not model:
@@ -374,6 +374,19 @@ class DevOrchestrator:
                 exit_code = await proc.wait()
                 final_status = "done" if exit_code == 0 else "failed"
                 final_stage = 5 if exit_code == 0 else 4
+                output_text = "".join(collected)
+                if exit_code != 0 and any(
+                    sig in output_text.lower()
+                    for sig in ("ineligibletiererror", "unsupported_client")
+                ):
+                    hint_line = (
+                        "\n[Aviso: gemini-cli foi descontinuado pelo Google para contas individuais. "
+                        "Use o conector 'agy' (Antigravity) ou 'claude'.]\n"
+                    )
+                    collected.append(hint_line)
+                    await self._emit(
+                        {"type": "dev.terminal_chunk", "task_id": task_id, "chunk": hint_line}
+                    )
                 end_line = f"\n[Tarefa #{task_id} finalizada: {final_status} (exit={exit_code})]\n"
                 collected.append(end_line)
                 await self._emit(

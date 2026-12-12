@@ -98,7 +98,7 @@ class JarvisSessionEngine:
         settings = self.db.get_all_settings()
         voice_engine = settings["voice"].get("engine", "auto")
         providers_cfg = settings.get("providers", {})
-        primary = providers_cfg.get("primary_brain", "gemini-cli")
+        primary = providers_cfg.get("primary_brain", "agy")
         has_key = bool(load_gemini_api_key(self.env_path)) and genai is not None
         if voice_engine == "web-speech":
             return f"plan:{primary}" if providers_cfg.get("prefer_subscription_plans", True) else "web-speech"
@@ -169,7 +169,7 @@ class JarvisSessionEngine:
             providers_cfg = self.db.get_all_settings().get("providers", {})
             cli = str(args.get("agent_cli", "")).lower().strip()
             if not cli or cli == "same":
-                cli = str(providers_cfg.get("dev_provider", "gemini-cli"))
+                cli = str(providers_cfg.get("dev_provider", "agy"))
             if cli == "gemini":
                 cli = "gemini-cli"
             task = await self.orchestrator.dispatch(

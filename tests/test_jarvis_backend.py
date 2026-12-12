@@ -171,7 +171,7 @@ def test_providers_discovery_and_default_plan(tmp_path: Path) -> None:
         data = resp.json()
         ids = {item["id"] for item in data["items"]}
         assert {"gemini-cli", "agy", "claude", "codex", "opencode"} <= ids
-        assert data["settings"]["primary_brain"] == "gemini-cli"
+        assert data["settings"]["primary_brain"] == "agy"
         assert data["settings"]["prefer_subscription_plans"] is True
 
 
@@ -222,8 +222,8 @@ async def test_plan_failover_and_fix_layout_dispatch(tmp_path: Path, monkeypatch
 
     async def fake_run_provider_prompt(provider_id: str, prompt: str, **kwargs):
         calls.append(provider_id)
-        if provider_id == "gemini-cli":
-            return {"ok": False, "provider_used": "gemini-cli", "error": "429 quota exceeded", "quota_error": True}
+        if provider_id == "agy":
+            return {"ok": False, "provider_used": "agy", "error": "429 quota exceeded", "quota_error": True}
         return {"ok": True, "provider_used": provider_id, "model_used": "default", "text": "Failover OK"}
 
     monkeypatch.setattr(providers_mod, "run_provider_prompt", fake_run_provider_prompt)
@@ -232,8 +232,8 @@ async def test_plan_failover_and_fix_layout_dispatch(tmp_path: Path, monkeypatch
     app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
     res = await providers_mod.run_with_plan_failover(app.state.db, "Teste failover")
     assert res["ok"] is True
-    assert res["failover_from"] == "gemini-cli"
-    assert res["provider_used"] != "gemini-cli"
+    assert res["failover_from"] == "agy"
+    assert res["provider_used"] != "agy"
     assert len(calls) >= 2
 
     with TestClient(app) as client:
@@ -338,7 +338,7 @@ def test_live_config_includes_compression_resumption_and_modern_fallback(
 
     app = create_app(db_path=tmp_path / "jarvis.db", env_path=tmp_path / ".env")
     engine = app.state.engine
-    assert engine.active_engine == "plan:gemini-cli"
+    assert engine.active_engine == "plan:agy"
 
     cfg = engine._build_live_config()
     assert cfg.context_window_compression is not None
@@ -378,7 +378,7 @@ def test_gemini_key_swap_and_remove_flow(tmp_path: Path, monkeypatch) -> None:
 
         res3 = client.patch("/api/config", json={"gemini_api_key": ""}).json()
         assert res3["has_gemini_key"] is False
-        assert res3["active_engine"] == "plan:gemini-cli"
+        assert res3["active_engine"] == "plan:agy"
         assert "GEMINI_API_KEY" not in env_file.read_text(encoding="utf-8")
 
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -542,4 +542,36 @@ async def test_claude_permission_mode_and_imperative_dev_prompt(
         e.get("type") == "dev.terminal_chunk" and "finalizada: done (exit=0)" in e.get("chunk", "")
         for e in events
     )
+
+
+def test_default_provider_migrates_to_agy_and_prompt_includes_real_stack(tmp_path: Path) -> None:
+    import json
+    import sqlite3
+    from backend.db import JarvisDB
+
+    legacy_db = tmp_path / "legacy_prov.db"
+    JarvisDB(db_path=legacy_db)
+    with sqlite3.connect(legacy_db) as conn:
+        conn.execute(
+            "UPDATE settings SET value_json = ? WHERE key = 'providers'",
+            (
+                json.dumps(
+                    {
+                        "primary_brain": "gemini-cli",
+                        "dev_provider": "gemini-cli",
+                        "fallback_chain": ["gemini-cli", "agy", "claude"],
+                    }
+                ),
+            ),
+        )
+
+    app = create_app(db_path=legacy_db, env_path=tmp_path / ".env")
+    prov = app.state.db.get_all_settings()["providers"]
+    assert prov["primary_brain"] == "agy"
+    assert prov["dev_provider"] == "agy"
+    assert prov["fallback_chain"][0] == "agy"
+
+    prompt_sys = build_system_instruction(app.state.db)
+    assert "uv run pytest -v" in prompt_sys
+    assert "NÃO use npm" in prompt_sys
 

@@ -194,7 +194,7 @@ function applySettingsToDom(cfg) {
   document.title = `${agentName} · Agente Pessoal`;
   document.getElementById('brand-agent-name').textContent = agentName;
   document.getElementById('brand-user-sub').textContent = `ASSISTENTE PESSOAL · ${(personality.user_title || 'NANDO').toUpperCase()}`;
-  const activePlan = (providers?.primary_brain || 'gemini-cli').toUpperCase();
+  const activePlan = (providers?.primary_brain || 'agy').toUpperCase();
   document.getElementById('engine-badge').textContent =
     cfg.active_engine === 'gemini-4-live' ? 'MOTOR: GEMINI-4-LIVE' : `PLANO: ${activePlan}`;
 
@@ -240,8 +240,8 @@ function applySettingsToDom(cfg) {
   }
 
   if (providers) {
-    document.getElementById('cfg-primary-brain').value = providers.primary_brain || 'gemini-cli';
-    document.getElementById('cfg-dev-provider').value = providers.dev_provider || 'gemini-cli';
+    document.getElementById('cfg-primary-brain').value = providers.primary_brain || 'agy';
+    document.getElementById('cfg-dev-provider').value = providers.dev_provider || 'agy';
     document.getElementById('cfg-prefer-plans').checked = Boolean(providers.prefer_subscription_plans);
     document.getElementById('cfg-auto-failover').checked = Boolean(providers.auto_failover);
     const ocModel = providers.provider_models?.opencode || 'opencode/gemini-4-carbon';

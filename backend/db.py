@@ -176,6 +176,28 @@ class JarvisDB:
                             )
                     except json.JSONDecodeError:
                         pass
+                elif section == "providers":
+                    try:
+                        stored = json.loads(row["value_json"])
+                        if isinstance(stored, dict):
+                            changed = False
+                            if stored.get("primary_brain") == "gemini-cli":
+                                stored["primary_brain"] = "agy"
+                                changed = True
+                            if stored.get("dev_provider") == "gemini-cli":
+                                stored["dev_provider"] = "agy"
+                                changed = True
+                            chain = stored.get("fallback_chain")
+                            if isinstance(chain, list) and chain and chain[0] == "gemini-cli":
+                                stored["fallback_chain"] = list(payload["fallback_chain"])
+                                changed = True
+                            if changed:
+                                conn.execute(
+                                    "UPDATE settings SET value_json = ?, updated_at = ? WHERE key = ?",
+                                    (json.dumps(stored, ensure_ascii=False), now, section),
+                                )
+                    except json.JSONDecodeError:
+                        pass
 
             rule_count = conn.execute("SELECT COUNT(*) FROM learned_rules").fetchone()[0]
             if rule_count == 0:

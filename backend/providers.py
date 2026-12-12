@@ -27,6 +27,8 @@ QUOTA_ERROR_PATTERNS = (
     "too many requests",
     "limit reached",
     "overloaded",
+    "ineligibletiererror",
+    "unsupported_client",
 )
 
 _OPENCODE_MODELS_CACHE: tuple[float, list[str]] = (0.0, [])
@@ -87,18 +89,10 @@ def _auth_detected(provider_id: str) -> bool:
 
 PROVIDER_CATALOG: list[dict[str, Any]] = [
     {
-        "id": "gemini-cli",
-        "label": "Gemini CLI Oficial",
-        "bin": "gemini",
-        "plan_badge": "Plano Oficial Principal",
-        "supports_vision": True,
-        "default_models": ["", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"],
-    },
-    {
         "id": "agy",
         "label": "Google Antigravity (agy)",
         "bin": "agy",
-        "plan_badge": "Plano Assinatura Local",
+        "plan_badge": "Plano Principal (Antigravity)",
         "supports_vision": True,
         "default_models": [
             "",
@@ -149,12 +143,15 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "bin": "ollama",
         "plan_badge": "Local Offline",
         "supports_vision": True,
-        "default_models": [
-            "",
-            "gemini-4-neon-high",
-            "gemini-4-carbon-high",
-            "gemini-4-hydrogen-high",
-        ],
+        "default_models": [""],
+    },
+    {
+        "id": "gemini-cli",
+        "label": "Gemini CLI (Legado)",
+        "bin": "gemini",
+        "plan_badge": "CLI Legado",
+        "supports_vision": True,
+        "default_models": ["", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"],
     },
 ]
 
@@ -508,14 +505,14 @@ async def run_with_plan_failover(
 ) -> dict[str, Any]:
     """Executa no provedor principal e faz failover automático pela cadeia de planos."""
     providers_cfg = db.get_all_settings().get("providers", {})
-    primary = preferred_provider or providers_cfg.get("primary_brain", "gemini-cli")
+    primary = preferred_provider or providers_cfg.get("primary_brain", "agy")
     if primary == "same":
-        primary = providers_cfg.get("primary_brain", "gemini-cli")
+        primary = providers_cfg.get("primary_brain", "agy")
 
     auto_failover = bool(providers_cfg.get("auto_failover", True))
     chain = list(
         providers_cfg.get(
-            "fallback_chain", ["gemini-cli", "agy", "opencode", "claude", "codex", "ollama"]
+            "fallback_chain", ["agy", "claude", "codex", "opencode", "ollama", "gemini-cli"]
         )
     )
     ordered = [primary] + ([p for p in chain if p != primary] if auto_failover else [])
